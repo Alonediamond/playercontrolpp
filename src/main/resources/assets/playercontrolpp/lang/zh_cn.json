@@ -444,6 +444,7 @@
   "playercontrolpp.gui.manual.paused": "已暂停",
   "playercontrolpp.gui.manual.running": "运行中",
   "playercontrolpp.gui.manual.idle": "未运行",
+  "playercontrolpp.gui.manual.join_world": "进入世界后可预览原料或运行备货。",
   "playercontrolpp.gui.manual.complete": "已完成",
   "playercontrolpp.gui.manual.active_batch": "当前批次 %s/%s：%s",
   "playercontrolpp.gui.manual.resume": "继续",

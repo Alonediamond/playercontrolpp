@@ -444,6 +444,7 @@
   "playercontrolpp.gui.manual.paused": "Paused",
   "playercontrolpp.gui.manual.running": "Running",
   "playercontrolpp.gui.manual.idle": "Idle",
+  "playercontrolpp.gui.manual.join_world": "Join a world to preview raw materials or run the queue.",
   "playercontrolpp.gui.manual.complete": "Complete",
   "playercontrolpp.gui.manual.active_batch": "Batch %s/%s: %s",
   "playercontrolpp.gui.manual.resume": "Resume",

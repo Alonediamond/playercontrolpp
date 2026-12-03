@@ -194,7 +194,7 @@ public final class ManualMaterialQueueGui extends Screen {
     }
 
     private void openRawPreview() {
-        if (selectedBatch == null || selectedBatch.isEmpty() || !saveChanges()) return;
+        if (!hasWorld() || selectedBatch == null || selectedBatch.isEmpty() || !saveChanges()) return;
         ScreenCompat.setScreen(Minecraft.getInstance(), new ManualRawMaterialPreviewGui(this, selectedBatch));
     }
 
@@ -284,6 +284,10 @@ public final class ManualMaterialQueueGui extends Screen {
         else ScreenCompat.setScreen(Minecraft.getInstance(), parent);
     }
 
+    private boolean hasWorld() {
+        return minecraft.level != null && minecraft.player != null;
+    }
+
     private void updateActions() {
         if (startButton == null) return;
         boolean editable = queue.isEditingAllowed();
@@ -299,15 +303,16 @@ public final class ManualMaterialQueueGui extends Screen {
         removeItemButton.active = editable && index >= 0 && selectedItemId != null;
         AutoMaterialGatherer gatherer = AutoMaterialGatherer.getInstance();
         ManualMaterialQueue.State state = queue.state();
-        startButton.active = !gatherer.isActive()
+        boolean inWorld = hasWorld();
+        startButton.active = inWorld && !gatherer.isActive()
                 && (state == ManualMaterialQueue.State.IDLE || state == ManualMaterialQueue.State.COMPLETE)
                 && batches.stream().anyMatch(batch -> !batch.isEmpty());
         modeButton.active = !gatherer.isActive()
                 && (state == ManualMaterialQueue.State.IDLE || state == ManualMaterialQueue.State.COMPLETE);
-        previewButton.active = index >= 0 && !selectedBatch.isEmpty();
-        resumeButton.active = !gatherer.isActive() && state == ManualMaterialQueue.State.PAUSED;
-        stopButton.active = gatherer.isActive()
-                || state == ManualMaterialQueue.State.PAUSED || state == ManualMaterialQueue.State.RUNNING;
+        previewButton.active = inWorld && index >= 0 && !selectedBatch.isEmpty();
+        resumeButton.active = inWorld && !gatherer.isActive() && state == ManualMaterialQueue.State.PAUSED;
+        stopButton.active = inWorld && (gatherer.isActive()
+                || state == ManualMaterialQueue.State.PAUSED || state == ManualMaterialQueue.State.RUNNING);
     }
 
     //#if MC >= 260000
@@ -361,6 +366,9 @@ public final class ManualMaterialQueueGui extends Screen {
     }
 
     private Component statusText() {
+        if (!hasWorld()) {
+            return label("join_world");
+        }
         ManualMaterialQueue.State state = queue.state();
         if (state == ManualMaterialQueue.State.IDLE) return label("idle");
         if (state == ManualMaterialQueue.State.COMPLETE) return label("complete");
@@ -431,9 +439,11 @@ public final class ManualMaterialQueueGui extends Screen {
     }
 
     private static ItemStack displayStack(Item item) {
-        //#if MC >= 260300
-        //$$ // 主菜单中的物品可以按 ID 编辑，但要等世界组件绑定后才能构造图标。
-        //$$ if (!item.builtInRegistryHolder().areComponentsBound()) return ItemStack.EMPTY;
+        //#if MC >= 260000
+        // 26.x 的主菜单可能尚未绑定物品组件，此时先按名称和 ID 编辑。
+        if (!BuiltInRegistries.ITEM.wrapAsHolder(item).areComponentsBound()) {
+            return ItemStack.EMPTY;
+        }
         //#endif
         return item.getDefaultInstance();
     }

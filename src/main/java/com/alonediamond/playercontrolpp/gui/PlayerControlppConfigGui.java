@@ -74,6 +74,7 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
         for (TabButton tab : tabs) {
             ButtonGeneric button = new ButtonGeneric(tab.x(), tab.y(), tab.width(), 20,
                     tab.tab().getDisplayName());
+            button.setEnabled(tab.tab() != selectedTab);
             addButton(button, new ButtonListener(tab.tab(), this));
         }
         if (showMarks) addMarkButtons(mc, scope);

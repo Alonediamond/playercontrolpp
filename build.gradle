@@ -36,27 +36,11 @@ preprocess {
 	}
 }
 
-tasks.register('buildAndGather') {
-	subprojects {
-		dependsOn project.tasks.named('build').get()
-	}
-	doFirst {
-		println 'Gathering builds'
-		def buildLibs = {
-			p -> p.buildDir.toPath().resolve('libs')
-		}
-		delete fileTree(buildLibs(rootProject)) {
-			include '*'
-		}
-		subprojects {
-			copy {
-				from(buildLibs(project)) {
-					include '*.jar'
-					exclude '*-dev.jar', '*-sources.jar', '*-shadow.jar'
-				}
-				into buildLibs(rootProject)
-				duplicatesStrategy = DuplicatesStrategy.INCLUDE
-			}
-		}
+tasks.register('buildAndGather', Sync) {
+	into layout.buildDirectory.dir('libs')
+	subprojects.each { subproject ->
+		dependsOn subproject.tasks.named('build')
+		String archiveTask = subproject.plugins.hasPlugin('net.fabricmc.fabric-loom-remap') ? 'remapJar' : 'jar'
+		from subproject.tasks.named(archiveTask, AbstractArchiveTask).flatMap { it.archiveFile }
 	}
 }
