@@ -9,6 +9,8 @@ import com.alonediamond.playercontrolpp.feature.ContainerHighlightFeature;
 import com.alonediamond.playercontrolpp.feature.FeatureRegistry;
 import com.alonediamond.playercontrolpp.feature.SchematicSelectionContainerCacheFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.BlacklistSelection;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.MiningSurveyFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
 import com.alonediamond.playercontrolpp.input.KeybindCallbacks;
@@ -77,6 +79,8 @@ public class InitHandler implements IInitializationHandler {
         FeatureRegistry.register(AutoForwardFeature.FEATURE);
         FeatureRegistry.register(RouteFlowRuntime.getInstance());
         FeatureRegistry.register(RecordingManager.getInstance());
+        FeatureRegistry.register(MarkDirectory.INSTANCE);
+        FeatureRegistry.register(BlacklistSelection.INSTANCE);
         FeatureRegistry.register(MiningSurveyFeature.INSTANCE);
         FeatureRegistry.register(AutoMaterialGatherer.getInstance());
         FeatureRegistry.register(AutoCacheNearbyContainersFeature.FEATURE);

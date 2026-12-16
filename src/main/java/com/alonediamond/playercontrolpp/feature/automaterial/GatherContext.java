@@ -5,6 +5,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialRe
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialTarget;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RemainderStock;
 import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.DeliveryLedger;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
 
 import net.minecraft.client.Minecraft;
@@ -26,12 +27,19 @@ import java.util.Set;
 /** 单轮任务的协作数据；主状态由 AutoMaterialGatherer 私有持有，寻路及存取过程状态归各自执行器。 */
 public final class GatherContext {
 
+    /** 可跨手工批次及失败暂停保留，只有新任务、主动停止或离开世界时清空。 */
+    public final DeliveryLedger delivery = new DeliveryLedger();
+
     public int mixedBoxOriginSlot = -1;
     public ItemStack mixedBoxIdentity = ItemStack.EMPTY;
     public boolean storageAfterExtraction;
 
     /** 借来的杂盒只把已取出的散装计入备货，盒内余额不能冒充自己的库存。 */
     public int countHeld(Item item) {
+        return delivery.accounted(item, countCarried(item));
+    }
+
+    public int countCarried(Item item) {
         int count = ItemUtil.countEverywhere(client.player, item);
         for (int slot : extractionBoxSlots) {
             if (slot >= 0 && slot < Inventory.INVENTORY_SIZE) {
@@ -130,6 +138,8 @@ public final class GatherContext {
     public boolean containerJustOpened;
     public int openAttemptCount;
     public BlockPos currentContainerTarget;
+    /** 只允许在本次通过开箱检查的菜单中取物，换菜单后不得沿用上一个坐标。 */
+    public AbstractContainerMenu sourceMenu;
     public List<BlockPos> adjacentContainerTargets;
     public int adjacentTryIndex;
 
@@ -225,13 +235,15 @@ public final class GatherContext {
         return requirements.targetFor(item);
     }
 
-    /**
-     * 清掉属于一次运行的所有状态。
-     *
-     * 客户端引用不属于运行状态，保留给下一轮任务使用。
-     */
+    /** 新任务清除上一轮未归还的槽位记录。新账本由调用方在确认启动后建立。 */
     public void reset() {
+        extractionBoxSlots.clear();
+        resetBatch();
+    }
 
+    /** 换批或恢复暂停时仍排除留在原槽的借盒，避免将盒内余额当作自己的库存。 */
+    public void resetBatch() {
+        extractionBoxSlots.removeIf(slot -> !ItemUtil.isShulkerBox(client.player.getInventory().getItem(slot)));
         mixedBoxOriginSlot = -1;
         mixedBoxIdentity = ItemStack.EMPTY;
         storageAfterExtraction = false;
@@ -247,7 +259,6 @@ public final class GatherContext {
         mixedBoxReturnTarget = null;
         mixedBoxReturnClosing = false;
         adjacentOriginTarget = null;
-        extractionBoxSlots.clear();
         extraStorableItems.clear();
         tracedItems.clear();
         exhaustedPositions.clear();
@@ -256,6 +267,7 @@ public final class GatherContext {
         containerJustOpened = false;
         openAttemptCount = 0;
         currentContainerTarget = null;
+        sourceMenu = null;
         adjacentContainerTargets = null;
         adjacentTryIndex = 0;
 

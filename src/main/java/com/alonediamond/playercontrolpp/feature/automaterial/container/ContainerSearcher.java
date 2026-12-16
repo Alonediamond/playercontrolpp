@@ -19,7 +19,7 @@ public final class ContainerSearcher {
             if (ctx.isTargetSatisfied()) {
                 task.onCurrentTargetSatisfied();
             } else if (ctx.boundLooseGaps().isEmpty() || ctx.exhaustedPositions.contains(bound)
-                    || !isWithinCacheRange(ctx, bound)) {
+                    || GatherMarks.excluded(ctx, bound) || !isWithinCacheRange(ctx, bound)) {
                 task.onCurrentTargetUnavailable();
             } else {
                 ctx.foundPositions.clear();
@@ -49,7 +49,7 @@ public final class ContainerSearcher {
         boolean fullFirst = gap > Configs.BaritoneSettings.SHULKER_BOX_PRIORITY_THRESHOLD.getIntegerValue();
         boolean includeBoxes = fullFirst || Configs.BaritoneSettings.RECOGNIZE_MIXED_SHULKER_BOX.getBooleanValue();
         ctx.foundPositions.clear();
-        for (BlockPos pos : source.find(ctx.targetItem(), ctx.client.player.blockPosition(), scope.range(), fullFirst, includeBoxes)) {
+        for (BlockPos pos : source.find(ctx.client, ctx.targetItem(), scope.range(), fullFirst, includeBoxes, GatherMarks.forbidden(ctx))) {
             if (!ctx.exhaustedPositions.contains(pos)) ctx.foundPositions.add(pos);
         }
         if (ctx.foundPositions.isEmpty()) {

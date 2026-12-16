@@ -5,6 +5,8 @@ import com.alonediamond.playercontrolpp.compat.SlotActionCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.config.StorageMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.DeliveryLedger;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
 import com.alonediamond.playercontrolpp.input.SimulatedInput;
 import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
@@ -20,7 +22,6 @@ import com.alonediamond.playercontrolpp.util.PlayerUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
@@ -42,7 +43,7 @@ import java.util.Set;
 
 /** 潜影盒存取周期。借盒、打开、转移、回收均有独立状态和超时；归还由主流程处理。 */
 public final class ShulkerBoxAccess {
-    public enum StorageResult { ACTIVE, DONE, ABORTED, INVENTORY_FULL, FAILED }
+    public enum StorageResult { ACTIVE, DONE, ABORTED, FAILED }
     /** 找不到放置位时最多侧移几次。次数多了会让玩家离原位越来越远，反而更难回到箱子边。 */
     private static final int MAX_NUDGE_ATTEMPTS = 2;
     /** 每次侧移按住方向键多少 tick（约半秒，够走一格）。 */
@@ -51,11 +52,12 @@ public final class ShulkerBoxAccess {
     private static final int PLACEMENT_TIMEOUT_TICKS = 30;
     private static final int OPEN_TIMEOUT_TICKS = 40;
     private static final int MINING_TIMEOUT_TICKS = 160;
-    private static final int PICKUP_TIMEOUT_TICKS = 100;
+    private static final int PICKUP_TIMEOUT_TICKS = 100; // 挖掉后等入包，最多 5 秒
+    private static final int RETURN_TIMEOUT_TICKS = 100; // 追盒后最多再花 5 秒走回借盒点
     private enum Phase {
         TAKE, TAKE_WAIT, READY,
         FIND, NUDGE, NUDGE_WAIT, PLACE, PLACE_WAIT,
-        OPEN, OPEN_WAIT, TRANSFER, CLOSE, MINE, PICKUP
+        OPEN, OPEN_WAIT, TRANSFER, CLOSE, MINE, PICKUP, RETURN_TO_SOURCE
     }
     private Phase phase;
     private enum Operation { STORE, EXTRACT }
@@ -80,6 +82,8 @@ public final class ShulkerBoxAccess {
     private ItemStack identity = ItemStack.EMPTY;
     private final Set<Integer> existingBoxes = new HashSet<>();
     private final Set<Integer> triedBoxes = new HashSet<>();
+    private final ShulkerRecovery recovery = new ShulkerRecovery();
+    private ShulkerBoxMenu openedMenu;
     private final TransferSession transfers = new TransferSession();
     private final Map<Item, Integer> targets = new HashMap<>();
     private StorageResult result = StorageResult.ACTIVE;
@@ -162,14 +166,18 @@ public final class ShulkerBoxAccess {
             case CLOSE -> closeBox(ctx);
             case MINE -> mineBox(ctx);
             case PICKUP -> waitForPickup(ctx);
+            case RETURN_TO_SOURCE -> returnToSource(ctx);
         };
     }
 
     private StorageResult takeBox(GatherContext ctx) {
         Minecraft mc = ctx.client;
+        if (mc.player.containerMenu != ctx.sourceMenu || GatherMarks.excluded(ctx, returnTarget)) {
+            return fail(ctx, "mixed_box_take_failed");
+        }
         Slot source = mc.player.containerMenu.getSlot(sourceSlot);
         if (!QuickShulkerIntegration.isOpenableShulkerBox(source.getItem())) return fail(ctx, "mixed_box_take_failed");
-        identity = identityOf(source.getItem());
+        identity = ShulkerRecovery.shell(source.getItem());
         rememberBoxes(mc);
         if (SlotTransfer.toPlayer(mc, source, 1) == 0) return fail(ctx, "mixed_box_take_failed");
         enter(Phase.TAKE_WAIT, 5);
@@ -193,15 +201,15 @@ public final class ShulkerBoxAccess {
             if (phaseTicks > BOX_READY_TIMEOUT_TICKS) return fail(ctx, "shulker_open_failed");
             return StorageResult.ACTIVE;
         }
-        if (operation == Operation.STORE) boxSlot = findStorageBox(ctx);
+        if (operation == Operation.STORE) boxSlot = findStorageBox(ctx, true);
         if (boxSlot < 0) {
             if (!anyItemsMoved && !optionalStorage) MessageUtil.sendActionBar(mc, "playercontrolpp.message.baritone.shulker_no_box");
             return finish(mc, anyItemsMoved ? StorageResult.DONE : optionalStorage ? StorageResult.ABORTED : StorageResult.FAILED);
         }
         ItemStack box = mc.player.getInventory().getItem(boxSlot);
         if (!QuickShulkerIntegration.isOpenableShulkerBox(box)) return fail(ctx, "shulker_no_box");
-        identity = identityOf(box);
-        if ((operation == Operation.EXTRACT) && returnTarget == null && targets.isEmpty()) return fail(ctx, "mixed_box_empty");
+        identity = ShulkerRecovery.shell(box);
+        if (operation == Operation.EXTRACT && returnTarget == null && targets.isEmpty()) return fail(ctx, "mixed_box_empty");
         triedBoxes.add(boxSlot);
         transfers.reset();
         enter(useQuickShulker ? Phase.OPEN : Phase.FIND, 0);
@@ -288,10 +296,7 @@ public final class ShulkerBoxAccess {
                 return fail(ctx, "shulker_open_failed");
             }
         } else {
-            Direction face = BlockInteraction.nearestFace(mc.player.getEyePosition(), position);
-            mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
-                    new BlockHitResult(Vec3.atCenterOf(position)
-                            .add(face.getStepX() * .5, face.getStepY() * .5, face.getStepZ() * .5), face, position, false));
+            BlockInteraction.useNearestFace(mc, position);
         }
         enter(Phase.OPEN_WAIT, 4);
         return active ? StorageResult.ACTIVE : result;
@@ -299,8 +304,13 @@ public final class ShulkerBoxAccess {
 
     private StorageResult waitForOpen(GatherContext ctx) {
         Minecraft mc = ctx.client;
-        if (mc.player.containerMenu instanceof ShulkerBoxMenu) enter(Phase.TRANSFER, 2);
-        else if (phaseTicks > OPEN_TIMEOUT_TICKS) return fail(ctx, "shulker_open_failed");
+        if (mc.player.containerMenu instanceof ShulkerBoxMenu menu) {
+            if (!useQuickShulker && !BlockInteraction.lastUseWas(position)) return fail(ctx, "shulker_open_failed");
+            openedMenu = menu;
+            enter(Phase.TRANSFER, 2);
+        } else if (phaseTicks > OPEN_TIMEOUT_TICKS) {
+            return fail(ctx, "shulker_open_failed");
+        }
         return active ? StorageResult.ACTIVE : result;
     }
 
@@ -311,6 +321,11 @@ public final class ShulkerBoxAccess {
 
     private StorageResult closeBox(GatherContext ctx) {
         Minecraft mc = ctx.client;
+        if (mc.player.containerMenu != openedMenu || !openedMenu.getCarried().isEmpty()) {
+            return fail(ctx, "shulker_open_failed");
+        }
+        if (!useQuickShulker) recovery.prepare(mc, position);
+        openedMenu = null;
         mc.player.closeContainer();
         if (useQuickShulker) return afterBox(ctx, boxSlot);
         for (int i = 0; i < PlayerUtil.HOTBAR_SIZE; i++) {
@@ -328,7 +343,7 @@ public final class ShulkerBoxAccess {
             releaseKeys();
             InventoryCompat.setSelectedSlot(mc.player.getInventory(), selectedSlot);
             enter(Phase.PICKUP, 2);
-        } else if (!(mc.level.getBlockState(position).getBlock() instanceof ShulkerBoxBlock)) {
+        } else if (!identity.is(mc.level.getBlockState(position).getBlock().asItem())) {
             return fail(ctx, "shulker_mine_failed");
         } else {
             Direction face = BlockInteraction.nearestFace(mc.player.getEyePosition(), position);
@@ -341,19 +356,35 @@ public final class ShulkerBoxAccess {
 
     private StorageResult waitForPickup(GatherContext ctx) {
         Minecraft mc = ctx.client;
+        recovery.tick(mc, position, identity, phaseTicks);
         int recovered = findNewBox(mc);
         if (recovered >= 0) {
             placed = false;
+            // 借盒时若跟随掉落物走出了触及范围，先回到挖掘前的落脚格，避免直接判定归还失败。
+            if (returnTarget != null && recovery.returnIfNeeded(mc, returnTarget)) {
+                boxSlot = recovered;
+                enter(Phase.RETURN_TO_SOURCE, 0);
+                return StorageResult.ACTIVE;
+            }
+            recovery.clear();
             return afterBox(ctx, recovered);
         }
         if (phaseTicks > PICKUP_TIMEOUT_TICKS) return fail(ctx, "shulker_pickup_failed");
         return active ? StorageResult.ACTIVE : result;
     }
 
+    private StorageResult returnToSource(GatherContext ctx) {
+        Minecraft mc = ctx.client;
+        if (!recovery.accepts(mc.player.getInventory().getItem(boxSlot), identity)) return fail(ctx, "mixed_box_return_failed");
+        if (phaseTicks < RETURN_TIMEOUT_TICKS && !recovery.canReach(mc, returnTarget)) return StorageResult.ACTIVE;
+        recovery.clear();
+        return afterBox(ctx, boxSlot);
+    }
+
     /** 两种存取方向共享会话进展检查，每次只执行一次真实转移。 */
     private void transferContents(GatherContext ctx) {
         Minecraft mc = ctx.client;
-        if (!(mc.player.containerMenu instanceof ShulkerBoxMenu)) {
+        if (mc.player.containerMenu != openedMenu) {
             fail(ctx, "shulker_open_failed");
             return;
         }
@@ -363,7 +394,7 @@ public final class ShulkerBoxAccess {
             return;
         }
         // 模拟模式为回收盒子保留一个空格；先归还借盒，再交回满包整理流程。
-        if ((operation == Operation.EXTRACT) && emptySlots(mc) <= (placed ? 1 : 0)) {
+        if (operation == Operation.EXTRACT && emptySlots(mc) <= (placed ? 1 : 0)) {
             ctx.storageAfterExtraction = true;
             enter(Phase.CLOSE, 0);
             return;
@@ -387,7 +418,7 @@ public final class ShulkerBoxAccess {
 
     private int transferSlot(GatherContext ctx, Slot slot) {
         Minecraft mc = ctx.client;
-        if ((operation == Operation.EXTRACT)) return SlotTransfer.toPlayer(mc, slot, extractGap(ctx, slot.getItem().getItem()));
+        if (operation == Operation.EXTRACT) return SlotTransfer.toPlayer(mc, slot, extractGap(ctx, slot.getItem().getItem()));
         int before = slot.getItem().getCount();
         SlotActionCompat.quickMove(mc, mc.player.containerMenu.containerId, slot.index);
         return Math.max(0, before - slot.getItem().getCount());
@@ -395,7 +426,7 @@ public final class ShulkerBoxAccess {
 
     private StorageResult afterBox(GatherContext ctx, int slot) {
         InventoryCompat.setSelectedSlot(ctx.client.player.getInventory(), selectedSlot);
-        if ((operation == Operation.EXTRACT)) {
+        if (operation == Operation.EXTRACT) {
             if (returnTarget != null) {
                 ctx.extractionBoxSlots.add(slot);
                 ctx.mixedBoxReturnSlot = slot;
@@ -430,6 +461,11 @@ public final class ShulkerBoxAccess {
     }
 
     private boolean storable(GatherContext ctx, ItemStack stack) {
+        // 交付模式下避免把开局物资、工具或尚待合成的原料混进交付盒。混堆交由精确卸货拆分。
+        if (Configs.BaritoneSettings.AUTO_DELIVER.getBooleanValue()
+                && (!DeliveryLedger.plainMaterial(stack)
+                || ctx.delivery.available(stack.getItem(), ctx.targetFor(stack.getItem()),
+                ctx.countCarried(stack.getItem())) < stack.getCount())) return false;
         if (ctx.remainderStock != null && ItemUtil.isPlainLoose(stack)) {
             int floor = ctx.remainderStock.carriedFloor(stack.getItem());
             if (floor > 0 && ItemUtil.countPlainLoose(ctx.client.player, stack.getItem()) - stack.getCount() < floor) return false;
@@ -439,7 +475,11 @@ public final class ShulkerBoxAccess {
                 && (ctx.isWantedNow(stack.getItem()) || ctx.extraStorableItems.contains(stack.getItem()));
     }
 
-    private int findStorageBox(GatherContext ctx) {
+    public boolean canPack(GatherContext ctx) {
+        return isEnabled() && findStorageBox(ctx, false) >= 0;
+    }
+
+    private int findStorageBox(GatherContext ctx, boolean skipTried) {
         List<ItemStack> candidates = new ArrayList<>();
         for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
             ItemStack stack = ctx.client.player.getInventory().getItem(i);
@@ -447,9 +487,10 @@ public final class ShulkerBoxAccess {
         }
         if (candidates.isEmpty()) return -1;
         for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
-            if (triedBoxes.contains(i) || ctx.extractionBoxSlots.contains(i)) continue;
+            if ((skipTried && triedBoxes.contains(i)) || ctx.extractionBoxSlots.contains(i)) continue;
             ItemStack stack = ctx.client.player.getInventory().getItem(i);
             if (!QuickShulkerIntegration.isOpenableShulkerBox(stack) || ctx.isWantedNow(stack.getItem())) continue;
+            if (Configs.BaritoneSettings.AUTO_DELIVER.getBooleanValue() && !ctx.delivery.usableBox(stack)) continue;
             if (ShulkerStorageCapacity.canStoreAny(ItemUtil.contentsOf(stack), candidates)) return i;
         }
         return -1;
@@ -466,15 +507,10 @@ public final class ShulkerBoxAccess {
         for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
             ItemStack stack = mc.player.getInventory().getItem(i);
             if (!existingBoxes.contains(i) && ItemUtil.isShulkerBox(stack)
-                    && ItemStack.isSameItemSameComponents(identityOf(stack), identity)) return i;
+                    && (phase == Phase.PICKUP ? recovery.accepts(stack, identity)
+                    : ItemStack.isSameItemSameComponents(ShulkerRecovery.shell(stack), identity))) return i;
         }
         return -1;
-    }
-
-    private static ItemStack identityOf(ItemStack stack) {
-        ItemStack copy = stack.copy();
-        copy.remove(DataComponents.CONTAINER);
-        return copy;
     }
 
     private static int emptySlots(Minecraft mc) {
@@ -488,6 +524,12 @@ public final class ShulkerBoxAccess {
         this.cooldownTicks = cooldownTicks;
         phaseTicks = 0;
     }
+    public BlockPos recoveryTarget() {
+        if (!active) return null;
+        if (phase == Phase.RETURN_TO_SOURCE) return returnTarget;
+        return phase == Phase.PICKUP ? recovery.lastSeen() : null;
+    }
+
     public void releaseKeys() { SimulatedInput.releaseAll(this); }
     public void cancel(Minecraft mc) {
         if (active) {
@@ -497,12 +539,18 @@ public final class ShulkerBoxAccess {
     }
     private void reportPlacedBox(Minecraft mc) {
         if (placed && position != null && mc != null && mc.player != null) {
-            MessageUtil.sendActionBar(mc, "playercontrolpp.message.baritone.shulker_recover_at",
-                    position.getX(), position.getY(), position.getZ());
+            BlockPos pos = recovery.lastSeen() == null ? position : recovery.lastSeen();
+            String key = phase == Phase.PICKUP ? "shulker_drop_at" : "shulker_recover_at";
+            MessageUtil.sendActionBar(mc, "playercontrolpp.message.baritone." + key,
+                    pos.getX(), pos.getY(), pos.getZ());
         }
     }
     private StorageResult finish(Minecraft mc, StorageResult result) {
-        releaseKeys(); active = false; this.result = result;
+        recovery.clear();
+        openedMenu = null;
+        releaseKeys();
+        active = false;
+        this.result = result;
         if (mc != null && mc.player != null) InventoryCompat.setSelectedSlot(mc.player.getInventory(), selectedSlot);
         return result;
     }

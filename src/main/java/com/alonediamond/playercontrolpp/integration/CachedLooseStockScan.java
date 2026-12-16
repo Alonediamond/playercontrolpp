@@ -24,13 +24,15 @@ import java.util.function.Function;
 /** 只在客户端线程遍历 ChestTracker 的实时迭代器，输出不携带 Memory 或 ItemStack。 */
 public final class CachedLooseStockScan<E> implements LooseStockScan {
     private static final long TICK_BUDGET_NANOS = 1_000_000L;
-    private static final int MAX_STEPS_PER_TICK = 128;
+    // 一步处理一条缓存或一个堆。整单可一次保留所有普通库存，仍受每 tick 1 ms 软预算约束。
+    private static final int MAX_STEPS_PER_TICK = 512;
 
     public record Storage(BlockPos position, Block block, List<BlockPos> connected, Iterable<ItemStack> items) {}
 
     private final BlockPos origin;
     private final long rangeSquared;
     private final Set<Item> items;
+    private final Set<BlockPos> excluded;
     private final Iterator<E> memories;
     private final Function<E, Storage> readStorage;
     private final BooleanSupplier isCurrent;
@@ -44,6 +46,12 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
 
     public CachedLooseStockScan(BlockPos origin, int range, Set<Item> items, Iterator<E> memories,
                                 Function<E, Storage> readStorage, BooleanSupplier isCurrent) {
+        this(origin, range, items, Set.of(), memories, readStorage, isCurrent);
+    }
+
+    public CachedLooseStockScan(BlockPos origin, int range, Set<Item> items, Set<BlockPos> excluded, Iterator<E> memories,
+                                Function<E, Storage> readStorage, BooleanSupplier isCurrent) {
+        this.excluded = Set.copyOf(excluded);
         this.origin = origin.immutable();
         this.rangeSquared = (long) range * range;
         this.items = Set.copyOf(items);
@@ -54,14 +62,14 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
 
     @Override
     public List<Stock> tick() {
-        if (finished != null) return finished;
         try {
-            if (!isCurrent.getAsBoolean()) return invalidate();
+            if (!valid || !isCurrent.getAsBoolean()) return invalidate();
+            if (finished != null) return finished;
             long start = System.nanoTime();
             for (int tickSteps = 0; tickSteps < MAX_STEPS_PER_TICK; tickSteps++) {
                 if (stacks.hasNext()) {
                     ItemStack stack = stacks.next();
-                    if (items.contains(stack.getItem()) && ItemUtil.isPlainLoose(stack)) {
+                    if ((items.isEmpty() || items.contains(stack.getItem())) && ItemUtil.isPlainLoose(stack)) {
                         currentStock.merge(stack.getItem(), stack.getCount(), Math::addExact);
                     }
                 } else {
@@ -82,12 +90,12 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
         if (!ContainerMenus.isPlainStorageBlock(storage.block())) return;
 
         BlockPos position = storage.position();
-        if (position.distSqr(origin) > rangeSquared) return;
+        if (position.distSqr(origin) > rangeSquared || excluded.contains(position)) return;
         List<BlockPos> connected = storage.connected();
         if (connected.size() > 1 || seenPositions.contains(position)) return;
         if (!connected.isEmpty()) {
             BlockPos other = connected.getFirst();
-            if (seenPositions.contains(other)) return;
+            if (seenPositions.contains(other) || excluded.contains(other)) return;
             seenPositions.add(other);
         }
         seenPositions.add(position);
@@ -117,5 +125,14 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
     }
 
     @Override
-    public boolean valid() { return valid; }
+    public boolean valid() {
+        if (!valid) return false;
+        try {
+            return isCurrent.getAsBoolean();
+        } catch (Throwable error) {
+            Playercontrolpp.LOGGER.debug("Loose stock source is no longer accessible", error);
+            valid = false;
+            return false;
+        }
+    }
 }

@@ -2,12 +2,16 @@ package com.alonediamond.playercontrolpp.mixin.compat.baritone;
 
 import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
+import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
+import com.alonediamond.playercontrolpp.config.BuildMatchMode;
+import net.minecraft.core.registries.BuiltInRegistries;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
 
 import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
 import baritone.api.cache.IWorldData;
+import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalGetToBlock;
 import baritone.api.process.IBuilderProcess;
 import baritone.api.schematic.ISchematic;
@@ -23,6 +27,9 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.function.BiPredicate;
 import java.util.List;
 import java.util.Map;
 
@@ -55,6 +62,57 @@ public abstract class BaritoneIntegrationImpl {
     }
 
     @Overwrite(remap = false)
+    public boolean protectGatherPath() {
+        try {
+            BaritoneOverrides.protect(true);
+            preventBreaking(BaritoneAPI.getSettings());
+            return true;
+        } catch (Throwable error) {
+            BaritoneOverrides.clear();
+            Playercontrolpp.LOGGER.warn("Could not protect gathering paths", error);
+            return false;
+        }
+    }
+
+    @Unique
+    private static void preventBreaking(Settings settings) {
+        BaritoneOverrides.install(() -> settings.allowBreak.value, value -> settings.allowBreak.value = value,
+                BaritoneOverrides::mining);
+        // allowBreakAnyway 是独立的例外列表。不修改玩家原列表本身。
+        List<Block> allowed = settings.allowBreakAnyway.value;
+        BaritoneOverrides.install(() -> settings.allowBreakAnyway.value, value -> settings.allowBreakAnyway.value = value,
+                () -> BaritoneOverrides.mining() ? allowed : List.<Block>of());
+    }
+
+    @Overwrite(remap = false)
+    public boolean configureBuilder(BuildMatchMode mode) {
+        try {
+            Settings settings = BaritoneAPI.getSettings();
+            if (mode == BuildMatchMode.KEEP_EXISTING) {
+                BaritoneOverrides.protect(false);
+                preventBreaking(settings);
+                BaritoneOverrides.install(() -> settings.buildIgnoreExisting.value,
+                        value -> settings.buildIgnoreExisting.value = value, () -> true);
+            } else if (mode == BuildMatchMode.SAME_BLOCK) {
+                // valid() 的替代规则只作用于已放置方块，仍用原版朝向检查空位上的摆放。
+                Map<Block, List<Block>> accepted = new HashMap<>(settings.buildValidSubstitutes.value);
+                for (Block block : BuiltInRegistries.BLOCK) {
+                    List<Block> variants = new ArrayList<>(accepted.getOrDefault(block, List.of()));
+                    if (!variants.contains(block)) variants.add(block);
+                    accepted.put(block, List.copyOf(variants));
+                }
+                BaritoneOverrides.install(() -> settings.buildValidSubstitutes.value,
+                        value -> settings.buildValidSubstitutes.value = value, () -> accepted);
+            }
+            return true;
+        } catch (Throwable error) {
+            BaritoneOverrides.clear();
+            Playercontrolpp.LOGGER.warn("Could not apply build comparison rules", error);
+            return false;
+        }
+    }
+
+    @Overwrite(remap = false)
     public void pathTo(BlockPos target) {
         try {
             cancelPathing();
@@ -70,6 +128,27 @@ public abstract class BaritoneIntegrationImpl {
                 // 调用方（BaritonePathingController）会发现寻路始终没开始并告知玩家，
                 // 那条消息比一段异常栈有用得多。
             }
+        }
+    }
+
+    @Overwrite(remap = false)
+    public boolean walkToRecoveryPosition(BlockPos target) {
+        try {
+            if (BaritoneOverrides.beginPickup()) {
+                Settings settings = BaritoneAPI.getSettings();
+                preventBreaking(settings);
+                BaritoneOverrides.install(() -> settings.allowPlace.value,
+                        value -> settings.allowPlace.value = value, () -> false);
+            }
+            // GoalGetToBlock 在相邻格就会停止。这里必须让玩家的拾取范围覆盖实体。
+            primaryBaritone().getCustomGoalProcess().setGoalAndPath(
+                    new GoalBlock(target.getX(), target.getY(), target.getZ()));
+            return true;
+        } catch (Throwable error) {
+            cancelPathing();
+            BaritoneOverrides.endPickup();
+            Playercontrolpp.LOGGER.warn("Could not start protected shulker recovery", error);
+            return false;
         }
     }
 
@@ -128,7 +207,7 @@ public abstract class BaritoneIntegrationImpl {
     }
 
     @Overwrite(remap = false)
-    public boolean startLitematicaLayerBuild(int schematicIndex, int worldY) {
+    public boolean startLitematicaLayerBuild(int schematicIndex, int worldY, BiPredicate<BlockPos, BlockState> include) {
         try {
             LitematicaIntegration litematica = LitematicaIntegration.getInstance();
             BlockGetter world = litematica.getSchematicWorld();
@@ -154,7 +233,7 @@ public abstract class BaritoneIntegrationImpl {
                                 && (z == box.min().getZ() || (z & 15) == 0)
                                 && !litematica.isSchematicChunkLoaded(pos)) return false;
                         BlockState state = world.getBlockState(pos);
-                        if (!state.is(Blocks.STRUCTURE_VOID)) states[x - minX][z - minZ] = state;
+                        if (!state.is(Blocks.STRUCTURE_VOID) && include.test(pos, state)) states[x - minX][z - minZ] = state;
                     }
                 }
             }

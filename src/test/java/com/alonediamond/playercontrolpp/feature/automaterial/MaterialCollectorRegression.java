@@ -1,6 +1,8 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActionsRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.StorageRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.shulker.RecoveryRegression;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.registries.VanillaRegistries;
@@ -81,6 +83,8 @@ public final class MaterialCollectorRegression {
         checks += TransferSessionRegression.run();
         checks += SharedAutomationRegression.run();
         checks += ScopedBlockMarksRegression.run();
+        checks += StorageRegression.run();
+        checks += RecoveryRegression.run();
         checks += RawMaterialPlanRegression.run();
         checks += CraftBatchActionsRegression.run();
         checks += CachedLooseStockRegression.run();

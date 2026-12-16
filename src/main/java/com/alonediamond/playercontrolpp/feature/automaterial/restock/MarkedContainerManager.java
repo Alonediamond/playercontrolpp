@@ -6,6 +6,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
 import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -78,7 +79,7 @@ public final class MarkedContainerManager {
         int tooFar = 0;
         int invalid = 0;
         for (Mark mark : marks.entries(scope)) {
-            if (!mark.enabled()) {
+            if (!mark.enabled() || GatherMarks.blocked(mc, mark.pos())) {
                 disabled++;
             } else if (mark.pos().distSqr(origin) > maxDistanceSq) {
                 tooFar++;

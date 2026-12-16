@@ -93,7 +93,7 @@ public final class WholeOrderSolver {
     private Delivery gather(boolean preferFinished) {
         Map<String, Long> selected = wanted;
         if (index()) {
-            if (expired != null && !wanted.isEmpty()) seed(preferFinished);
+            if (expired != null && !wanted.isEmpty()) seedCrafts(preferFinished);
             if (!cancelled() && !search(wanted, deliveryDepth(wanted, preferFinished), false) && !cancelled()) {
                 selected = attainable(wanted, preferFinished);
                 if (!selected.isEmpty() && !cancelled()) search(selected, deliveryDepth(selected, preferFinished), false);
@@ -112,12 +112,12 @@ public final class WholeOrderSolver {
     }
 
     /** 先保留可直接提货的清单，再短试一、二层制作。试算预算只用于尽早取得候选，不参与证优剪枝。 */
-    private void seed(boolean preferFinished) {
-        for (int level = 0; level <= Math.min(request.depth(), 2) && !cancelled(); level++) {
+    private void seedCrafts(boolean preferFinished) {
+        for (int level = 1; level <= Math.min(request.depth(), 2) && !cancelled(); level++) {
             Map<String, Long> subset = clipped(wanted, level);
             if (subset.isEmpty() || incumbent != null && incumbent.units().equals(wanted)) continue;
-            if (preferFinished && level > 0 && covered(subset, 0)) continue;
-            search(subset, level, true, level == 0 ? Long.MAX_VALUE : SHALLOW_PROBE_NODES);
+            if (preferFinished && covered(subset, 0)) continue;
+            search(subset, level, true, SHALLOW_PROBE_NODES);
         }
     }
 
@@ -261,6 +261,12 @@ public final class WholeOrderSolver {
         }
         capacities.add(stock);
         bounds = new OrderCostBounds(stock, request.preferKeeping());
+        // 现货只依赖第零层。先发布可兑现的方案，再花时间展开含大量替代材料的配方。
+        if (expired != null && !wanted.isEmpty()) {
+            Map<String, Long> ready = clipped(wanted, 0);
+            if (!ready.isEmpty()) search(ready, 0, true);
+            if (cancelled()) return false;
+        }
         Set<String> previousHeight = new HashSet<>();
         stock.forEach((item, count) -> { if (count > 0) previousHeight.add(item); });
         byHeight.add(Set.of());

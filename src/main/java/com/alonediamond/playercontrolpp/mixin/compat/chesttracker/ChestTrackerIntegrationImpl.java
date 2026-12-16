@@ -55,14 +55,14 @@ import java.util.function.BiPredicate;
 public abstract class ChestTrackerIntegrationImpl {
 
     @Overwrite(remap = false)
-    public ChestTrackerIntegration.LooseStockScan scanLoose(BlockPos origin, int range, Set<Item> items) {
+    public ChestTrackerIntegration.LooseStockScan scanLoose(BlockPos origin, int range, Set<Item> items, Set<BlockPos> excluded) {
         try {
             MemoryBank bank = loadedMemoryBank();
             Identifier dimension = ProviderUtils.getPlayersCurrentKey().orElse(null);
             if (bank != null && dimension != null) {
                 MemoryKey key = bank.getKey(dimension).orElse(null);
                 if (key != null) {
-                    return new CachedLooseStockScan<>(origin, range, items, key.getMemories().entrySet().iterator(),
+                    return new CachedLooseStockScan<>(origin, range, items, excluded, key.getMemories().entrySet().iterator(),
                             entry -> {
                                 Memory memory = entry.getValue();
                                 return new CachedLooseStockScan.Storage(entry.getKey(), memory.container().orElse(null),
@@ -80,7 +80,7 @@ public abstract class ChestTrackerIntegrationImpl {
     }
 
     @Overwrite(remap = false)
-    public List<ChestTrackerIntegration.Stock> stockSnapshot(BlockPos origin, int range, boolean includeBoxes) {
+    public List<ChestTrackerIntegration.Stock> stockSnapshot(BlockPos origin, int range, boolean includeBoxes, Set<BlockPos> excluded) {
         List<ChestTrackerIntegration.Stock> result = new ArrayList<>();
         try {
             MemoryBank bank = loadedMemoryBank();
@@ -94,6 +94,7 @@ public abstract class ChestTrackerIntegrationImpl {
             memories.sort(Comparator.comparingDouble(entry -> entry.getKey().distSqr(origin)));
             for (Map.Entry<BlockPos, Memory> entry : memories) {
                 if (entry.getKey().distSqr(origin) > (long) range * range || !seen.add(entry.getValue())) continue;
+                if (excluded.contains(entry.getKey()) || entry.getValue().otherPositions().stream().anyMatch(excluded::contains)) continue;
                 for (ItemStack stack : entry.getValue().items()) {
                     if (stack.isEmpty()) continue;
                     result.add(new ChestTrackerIntegration.Stock(stack.getItem(), stack.getCount(), entry.getKey()));
@@ -171,8 +172,8 @@ public abstract class ChestTrackerIntegrationImpl {
 
     /** 在箱子追踪的记忆里搜含有目标物品的容器坐标，按距玩家由近到远返回。 */
     @Overwrite(remap = false)
-    public List<BlockPos> searchItem(Item targetItem, BlockPos playerPos, int effectiveRange) {
-        return searchMemories(playerPos, effectiveRange, targetItem, (stack, item) ->
+    public List<BlockPos> searchItem(Item targetItem, BlockPos playerPos, int effectiveRange, Set<BlockPos> excluded) {
+        return searchMemories(playerPos, effectiveRange, targetItem, excluded, (stack, item) ->
                 stack.getItem() == item
                         || BuiltInRegistries.ITEM.getKey(stack.getItem())
                                 .equals(BuiltInRegistries.ITEM.getKey(item)));
@@ -185,14 +186,14 @@ public abstract class ChestTrackerIntegrationImpl {
      * 所以直接用 {@link ItemUtil#containsInside} 判断盒里有没有目标物品。
      */
     @Overwrite(remap = false)
-    public List<BlockPos> searchShulkerBoxWithItem(Item targetItem, BlockPos playerPos, int effectiveRange) {
-        return searchMemories(playerPos, effectiveRange, targetItem, (stack, item) ->
+    public List<BlockPos> searchShulkerBoxWithItem(Item targetItem, BlockPos playerPos, int effectiveRange, Set<BlockPos> excluded) {
+        return searchMemories(playerPos, effectiveRange, targetItem, excluded, (stack, item) ->
                 ItemUtil.isShulkerBox(stack) && ItemUtil.containsInside(stack, item));
     }
 
     @Unique
     private static List<BlockPos> searchMemories(
-            BlockPos playerPos, int effectiveRange, Item targetItem,
+            BlockPos playerPos, int effectiveRange, Item targetItem, Set<BlockPos> excluded,
             BiPredicate<ItemStack, Item> match) {
         List<BlockPos> positions = new ArrayList<>();
         try {
@@ -211,7 +212,8 @@ public abstract class ChestTrackerIntegrationImpl {
 
             for (Map.Entry<BlockPos, Memory> memEntry : memories.entrySet()) {
                 BlockPos pos = memEntry.getKey();
-                if (pos.distSqr(playerPos) > rangeSq) continue;
+                if (pos.distSqr(playerPos) > rangeSq || excluded.contains(pos)
+                        || memEntry.getValue().otherPositions().stream().anyMatch(excluded::contains)) continue;
 
                 for (ItemStack stack : memEntry.getValue().items()) {
                     if (stack.isEmpty()) continue;

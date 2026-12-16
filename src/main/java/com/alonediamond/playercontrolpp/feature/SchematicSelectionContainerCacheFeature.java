@@ -30,6 +30,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * 缓存投影选区容器：把 Litematica 当前区域选区内的容器逐个打开，写进箱子追踪的缓存库。
@@ -132,6 +133,12 @@ public final class SchematicSelectionContainerCacheFeature {
         return active;
     }
 
+    static BlockPos openingTarget() { return state == State.OPENING ? currentTarget : null; }
+
+    static void forEachPending(Consumer<BlockPos> action) {
+        for (List<BlockPos> bucket : pendingBySection.values()) bucket.forEach(action);
+    }
+
     // ---- 启动 / 取消 ----
 
     public static void startOrCancel(Minecraft client) {
@@ -168,7 +175,7 @@ public final class SchematicSelectionContainerCacheFeature {
 
         clearTaskState();
         // 新一轮开始：上一轮的高亮到此为止，避免旧坐标和新进度混在一起。
-        ContainerHighlightFeature.getInstance().clear();
+        ContainerHighlightFeature.getInstance().clearCache();
         buildScanQueue(boxes, client.player.position());
         active = true;
         state = State.SEEKING;
@@ -176,6 +183,7 @@ public final class SchematicSelectionContainerCacheFeature {
     }
 
     private static void cancel(Minecraft client, boolean notify) {
+        ContainerHighlightFeature.getInstance().clearCache();
         closeGuiIfOpen(client);
         clearTaskState();
         if (notify) {
@@ -185,9 +193,7 @@ public final class SchematicSelectionContainerCacheFeature {
 
     private static void finish(Minecraft client, String translationKey, Object... args) {
         // 先把失败坐标交给高亮渲染，再清任务状态——clearTaskState() 会把失败列表一起清掉。
-        // 配置为 0 时 highlight() 自己什么都不做。
-        ContainerHighlightFeature.getInstance().highlight(
-                new ArrayList<>(failedContainers), ContainerHighlightFeature.configuredTicks());
+        ContainerHighlightFeature.getInstance().cacheFinished(failedContainers);
         closeGuiIfOpen(client);
         clearTaskState();
         MessageUtil.sendActionBar(client, translationKey, args);
@@ -407,7 +413,7 @@ public final class SchematicSelectionContainerCacheFeature {
 
             if (!cursorReady) {
                 // 区块未加载就整段跳过，稍后重试——按方块查会白算 4096 次。
-                if (!client.level.isLoaded(new BlockPos(section.minX(), section.minY(), section.minZ()))) {
+                if (client.level.getChunkSource().getChunkNow(section.minX() >> 4, section.minZ() >> 4) == null) {
                     deferredSections.add(section);
                     advanceSection();
                     continue;

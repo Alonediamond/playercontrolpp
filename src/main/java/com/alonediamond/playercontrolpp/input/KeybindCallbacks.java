@@ -1,6 +1,9 @@
 package com.alonediamond.playercontrolpp.input;
 
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
+import com.alonediamond.playercontrolpp.config.Configs.Hotkeys;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.BlacklistSelection;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 
 import com.alonediamond.playercontrolpp.feature.AutoCacheNearbyContainersFeature;
 import com.alonediamond.playercontrolpp.feature.AutoForwardFeature;
@@ -51,8 +54,25 @@ public class KeybindCallbacks {
         MARK_CRAFTING_TABLE.getKeybind().setCallback(new MarkStationCallback(CraftStationManager.Kind.CRAFTING_TABLE));
         MARK_STONECUTTER.getKeybind().setCallback(new MarkStationCallback(CraftStationManager.Kind.STONECUTTER));
 
+        Hotkeys.MARK_BLACKLIST.getKeybind().setCallback(mark(GatherMarks.BLACKLIST));
+        Hotkeys.MARK_BOX_SUPPLY.getKeybind().setCallback(mark(GatherMarks.BOX_SUPPLY));
+        Hotkeys.MARK_DELIVERY.getKeybind().setCallback(mark(GatherMarks.DELIVERY));
+        Hotkeys.BLACKLIST_SELECTION.getKeybind().setCallback((action, key) -> {
+            if (action != KeyAction.PRESS) return false;
+            BlacklistSelection.INSTANCE.start(Minecraft.getInstance());
+            return true;
+        });
+
         // 路径热键的回调由 RouteManager 在路径被创建或加载时挂上——那是它们唯一存在的时刻。
         // 这里早先还有第二个循环，但它跑在 loadRoutes() 之前，遍历的永远是空列表。
+    }
+
+    private static IHotkeyCallback mark(GatherMarks category) {
+        return (action, key) -> {
+            if (action != KeyAction.PRESS) return false;
+            category.mark(Minecraft.getInstance());
+            return true;
+        };
     }
 
     private static class AutoForwardCallback implements IHotkeyCallback {

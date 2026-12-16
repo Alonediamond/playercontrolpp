@@ -41,6 +41,15 @@ final class ScopedBlockMarksRegression {
         check(ScopedBlockMarks.entries(rows, nether).equals(List.of(new Mark(oldBox, true))), "同一世界的不同维度隔离");
         check(ScopedBlockMarks.entries(rows, null).isEmpty(), "无身份时不使用任何标记");
 
+        List<String> dimensionRemoved = ScopedBlockMarks.withoutScopes(rows, first::equals);
+        check(ScopedBlockMarks.entries(dimensionRemoved, first).isEmpty()
+                && ScopedBlockMarks.entries(dimensionRemoved, nether).size() == 1, "清除当前维度不误删下界");
+        List<String> worldRemoved = ScopedBlockMarks.withoutScopes(rows, scope -> scope.world().equals(firstWorld));
+        check(ScopedBlockMarks.entries(worldRemoved, first).isEmpty() && ScopedBlockMarks.entries(worldRemoved, nether).isEmpty(),
+                "清除世界覆盖所有维度");
+        check(worldRemoved.containsAll(legacy) && ScopedBlockMarks.entries(worldRemoved, second).size() == 1,
+                "清除世界不丢失其他世界、未归属和损坏行");
+
         ImportResult imported = ScopedBlockMarks.importLegacy(rows, first,
                 pos -> pos.equals(oldBox) || pos.equals(station));
         check(imported.imported() == 2, "只导入当前维度实际可核验的旧记录");

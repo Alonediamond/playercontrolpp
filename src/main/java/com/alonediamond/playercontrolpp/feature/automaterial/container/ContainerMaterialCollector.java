@@ -28,10 +28,11 @@ public final class ContainerMaterialCollector {
         }
         InventoryCounts counts = InventoryCounts.capture(
                 ctx.client.player.getInventory()::getItem, ctx.extractionBoxSlots);
+        ToIntFunction<Item> accounted = item -> ctx.delivery.accounted(item, counts.owned(item));
         int threshold = Configs.BaritoneSettings.SHULKER_BOX_PRIORITY_THRESHOLD.getIntegerValue();
         boolean mixed = Configs.BaritoneSettings.RECOGNIZE_MIXED_SHULKER_BOX.getBooleanValue();
         if (ctx.remainderStock == null || !ctx.remainderStock.hasFloors()) {
-            return select(ctx.wantedEntries(), counts::owned, slots, usable, threshold, mixed);
+            return select(ctx.wantedEntries(), accounted, slots, usable, threshold, mixed);
         }
         Map<Item, Integer> visible = new HashMap<>();
         if (ctx.currentContainerTarget != null && ContainerMenus.isPlainStorageBlock(ctx.client.level.getBlockState(ctx.currentContainerTarget).getBlock())) {
@@ -42,7 +43,7 @@ public final class ContainerMaterialCollector {
                 }
             }
         }
-        return select(ctx.wantedEntries(), counts::owned, slots, usable, threshold, mixed,
+        return select(ctx.wantedEntries(), accounted, slots, usable, threshold, mixed,
                 item -> ctx.remainderStock.canWithdraw(item, visible.getOrDefault(item, 0)));
     }
 

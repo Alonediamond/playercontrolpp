@@ -66,7 +66,7 @@ final class MiningSources {
         for (String id : blocksFor(item)) {
             Block block = BuiltInRegistries.BLOCK.getOptional(Identifier.parse(id)).orElse(null);
             double distance = known.getOrDefault(id, List.of()).stream()
-                    .filter(pos -> !mc.level.hasChunkAt(pos) || block != null && mc.level.getBlockState(pos).is(block))
+                    .filter(pos -> mc.level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null || block != null && mc.level.getBlockState(pos).is(block))
                     .mapToDouble(pos -> pos.distSqr(mc.player.blockPosition()))
                     .filter(value -> value <= (long) radius * radius)
                     .min()

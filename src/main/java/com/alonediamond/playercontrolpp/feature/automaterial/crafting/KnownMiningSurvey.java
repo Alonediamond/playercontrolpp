@@ -101,7 +101,7 @@ public final class KnownMiningSurvey {
                     .cachedMiningPositions(id, current.origin, current.radius);
             current.cached.put(id, positions.stream()
                     .filter(pos -> pos.distSqr(current.origin) <= (long) current.radius * current.radius)
-                    .filter(pos -> !current.world.hasChunkAt(pos)
+                    .filter(pos -> current.world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
                             || id.equals(current.byBlock.get(current.world.getBlockState(pos).getBlock())))
                     .map(BlockPos::immutable)
                     .toList());

@@ -16,6 +16,8 @@
     "compat.litematica.LitematicaIntegrationImpl",
     "compat.litematica.MaterialListBaseAccessor",
     "compat.baritone.BaritoneIntegrationImpl",
+    "compat.baritone.BaritoneSaveMixin",
+    "compat.baritone.ForcedBreakMixin",
     "compat.chesttracker.ChestTrackerIntegrationImpl",
     "compat.quickshulker.QuickShulkerIntegrationImpl",
     "compat.litematlist.LitematListIntegrationImpl",

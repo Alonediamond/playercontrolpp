@@ -8,6 +8,8 @@ import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +34,38 @@ public final class ScopedBlockMarks {
     private record Legacy(String dimension, Mark mark) {}
 
     private final ConfigStringList config;
+    private static long revision;
+
+    public static long revision() { return revision; }
+
+    public static void invalidate() { revision++; }
+
+    public Set<WorldMarkScope> scopes() {
+        Set<WorldMarkScope> scopes = new LinkedHashSet<>();
+        for (String row : config.getStrings()) {
+            Entry entry = scopedEntry(row);
+            if (entry != null) scopes.add(entry.scope());
+        }
+        return scopes;
+    }
+
+    /** 批量删除最后由管理页面统一写盘，损坏行和未归属旧标记原样保留。 */
+    public void forget(Predicate<WorldMarkScope> selected) {
+        List<String> rows = withoutScopes(config.getStrings(), selected);
+        if (!rows.equals(config.getStrings())) {
+            config.setStrings(rows);
+            invalidate();
+        }
+    }
+
+    static List<String> withoutScopes(List<String> rows, Predicate<WorldMarkScope> selected) {
+        List<String> kept = new ArrayList<>();
+        for (String row : rows) {
+            Entry entry = scopedEntry(row);
+            if (entry == null || !selected.test(entry.scope())) kept.add(row);
+        }
+        return kept;
+    }
 
     public ScopedBlockMarks(ConfigStringList config) {
         this.config = config;
@@ -83,6 +117,7 @@ public final class ScopedBlockMarks {
     private void save(List<String> rows) {
         if (config.getStrings().equals(rows)) return;
         config.setStrings(rows);
+        invalidate();
         Configs.saveToFile();
     }
 

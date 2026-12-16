@@ -66,7 +66,27 @@ public final class SlotTransfer {
                 && slot.getContainerSlot() < Inventory.INVENTORY_SIZE;
     }
 
-    private static int space(Slot slot, ItemStack stack) {
+    /** 同一菜单内直达指定槽。整堆只发一次放下，拆堆只放额度内数量，光标余量退回原槽。 */
+    public static boolean between(Minecraft mc, Slot from, Slot to, int count) {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        ItemStack original = from.getItem().copy();
+        if (count <= 0 || count > original.getCount() || !from.mayPickup(mc.player)
+                || space(to, original) < count || !menu.getCarried().isEmpty()) return false;
+        SlotActionCompat.pickup(mc, menu.containerId, from.index);
+        try {
+            if (!ItemStack.matches(menu.getCarried(), original)) return false;
+            if (count == original.getCount()) {
+                SlotActionCompat.pickup(mc, menu.containerId, to.index);
+            } else {
+                for (int unit = 0; unit < count; unit++) SlotActionCompat.pickupRight(mc, menu.containerId, to.index);
+            }
+        } finally {
+            if (!menu.getCarried().isEmpty()) SlotActionCompat.pickup(mc, menu.containerId, from.index);
+        }
+        return menu.getCarried().isEmpty();
+    }
+
+    public static int space(Slot slot, ItemStack stack) {
         if (!slot.mayPlace(stack)) return 0;
         ItemStack existing = slot.getItem();
         if (!existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, stack)) return 0;

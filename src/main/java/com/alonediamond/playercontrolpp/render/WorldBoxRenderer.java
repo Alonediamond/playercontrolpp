@@ -21,6 +21,10 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 //#else
 //$$ import net.minecraft.client.renderer.RenderType;
+//$$ import net.minecraft.client.renderer.LightTexture;
+//#endif
+//#if MC < 12105
+//$$ import org.lwjgl.opengl.GL11;
 //#endif
 //#if MC < 260200
 //$$ import net.minecraft.client.renderer.MultiBufferSource;
@@ -50,9 +54,7 @@ import java.util.OptionalDouble;
  *
  * <h3>提交接口的两个时代</h3>
  * <ul>
- *   <li><b>1.21.1 – 26.1.2</b>：{@code MultiBufferSource.BufferSource} + {@code RenderType}。
- *       原版的 {@code debugQuads()} 正好就是我们要的管线
- *       （POSITION_COLOR + QUADS + 半透明混合 + 不写深度 + 不剔除）。</li>
+ *   <li><b>1.21.1 – 26.1.2</b>：{@code MultiBufferSource.BufferSource} + {@code RenderType}。</li>
  *   <li><b>26.2 起</b>：高亮用独立的 {@code StagedVertexBuffer} 和 {@code PreparedRenderType}；
  *       26.3 的 {@code drawFromBuffer} 还需要调用方提供 {@code RenderPass}。</li>
  * </ul>
@@ -79,7 +81,7 @@ public final class WorldBoxRenderer {
      * @param style   颜色与实体框透明度；光晕层按 {@link #HALO_ALPHA_SCALE} 变淡
      */
     public void renderBoxes(Collection<BlockPos> boxes, BoxStyle style) {
-        if (boxes.isEmpty()) return;
+        if (boxes.isEmpty() || style.alpha() <= 0.0F) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.gameRenderer == null) return;
@@ -92,6 +94,7 @@ public final class WorldBoxRenderer {
         //$$ Vec3 cam = camera.getPosition();
         //#endif
 
+        RenderType type = HighlightPipelines.boxType(style.throughWalls());
         Matrix4fStack stack = RenderSystem.getModelViewStack();
         stack.pushMatrix();
         stack.identity();
@@ -103,9 +106,9 @@ public final class WorldBoxRenderer {
         //#endif
         try {
             //#if MC >= 260200
-            submitStaged(mc, boxes, cam, style.red(), style.green(), style.blue(), style.alpha());
+            submitStaged(mc, type, boxes, cam, style.red(), style.green(), style.blue(), style.alpha());
             //#else
-            //$$ submitBatched(mc, boxes, cam, style.red(), style.green(), style.blue(), style.alpha());
+            //$$ submitBatched(mc, type, boxes, cam, style.red(), style.green(), style.blue(), style.alpha());
             //#endif
         } finally {
             stack.popMatrix();
@@ -145,24 +148,43 @@ public final class WorldBoxRenderer {
     private static void quad(VertexConsumer vc, float red, float green, float blue, float alpha,
                              float ax, float ay, float az, float bx, float by, float bz,
                              float cx, float cy, float cz, float dx, float dy, float dz) {
-        vc.addVertex(ax, ay, az).setColor(red, green, blue, alpha);
-        vc.addVertex(bx, by, bz).setColor(red, green, blue, alpha);
-        vc.addVertex(cx, cy, cz).setColor(red, green, blue, alpha);
-        vc.addVertex(dx, dy, dz).setColor(red, green, blue, alpha);
+        vertex(vc, ax, ay, az, red, green, blue, alpha);
+        vertex(vc, bx, by, bz, red, green, blue, alpha);
+        vertex(vc, cx, cy, cz, red, green, blue, alpha);
+        vertex(vc, dx, dy, dz, red, green, blue, alpha);
+    }
+
+    private static void vertex(VertexConsumer vc, float x, float y, float z,
+                               float red, float green, float blue, float alpha) {
+        vc.addVertex(x, y, z).setColor(red, green, blue, alpha);
+        //#if MC < 12111
+        //$$ // 文字背景需要 UV2；普通 debugQuads 没有此属性，BufferBuilder 会跳过写入。
+        //$$ vc.setLight(LightTexture.FULL_BRIGHT);
+        //#endif
     }
 
     // ---- 提交：1.21.1 – 26.1.2 ----
 
     //#if MC < 260200
-    //$$ private static void submitBatched(Minecraft mc, Collection<BlockPos> boxes, Vec3 cam,
+    //$$ private static void submitBatched(Minecraft mc, RenderType type, Collection<BlockPos> boxes, Vec3 cam,
     //$$                                     float red, float green, float blue, float alpha) {
     //$$     MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-    //$$     RenderType type = worldType();
     //$$     VertexConsumer vc = buffers.getBuffer(type);
     //$$     for (BlockPos pos : boxes) {
     //$$         emitBox(vc, pos, cam, red, green, blue, alpha);
     //$$     }
-    //$$     // 我们自己结束这一批；这批不会和其它 RenderType 混在一起。
+    //#if MC < 12105
+    //$$     // 旧版 NO_DEPTH_TEST 不主动关闭深度测试。只在本批绘制时关闭，结束后恢复。
+    //$$     if (type == RenderType.textBackgroundSeeThrough() && GL11.glIsEnabled(GL11.GL_DEPTH_TEST)) {
+    //$$         RenderSystem.disableDepthTest();
+    //$$         try {
+    //$$             buffers.endBatch(type);
+    //$$         } finally {
+    //$$             RenderSystem.enableDepthTest();
+    //$$         }
+    //$$         return;
+    //$$     }
+    //#endif
     //$$     buffers.endBatch(type);
     //$$ }
     //#endif
@@ -170,9 +192,8 @@ public final class WorldBoxRenderer {
     // ---- 提交：26.2+ ----
 
     //#if MC >= 260200
-    private void submitStaged(Minecraft mc, Collection<BlockPos> boxes, Vec3 cam,
+    private void submitStaged(Minecraft mc, RenderType type, Collection<BlockPos> boxes, Vec3 cam,
                               float red, float green, float blue, float alpha) {
-        RenderType type = worldType();
         // prepare() 会把此刻的模型视图矩阵写进 DynamicTransforms，所以必须在设置矩阵之后调用。
         PreparedRenderType prepared = type.prepare();
         // 世界渲染结束后，手持物品还要向原版共享缓冲区追加顶点。高亮单独上传。
@@ -219,11 +240,6 @@ public final class WorldBoxRenderer {
         }
     }
     //#endif
-
-    /** 高亮用的渲染类型，由 {@link HighlightPipelines} 提供（自定义管线）。 */
-    private static RenderType worldType() {
-        return HighlightPipelines.boxType();
-    }
 
     /** 26.2 起访问器从 getMainCamera() 改名成 mainCamera()。 */
     private static Camera mainCamera(Minecraft mc) {

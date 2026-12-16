@@ -39,19 +39,19 @@ public class ChestTrackerIntegration {
     public boolean hasLoadedMemoryBank() { return false; }
 
     /** 在箱子追踪的记忆里搜含有目标物品的容器坐标，按距玩家由近到远返回。 */
-    public List<BlockPos> searchItem(Item targetItem, BlockPos playerPos, int effectiveRange) {
+    public List<BlockPos> searchItem(Item targetItem, BlockPos playerPos, int effectiveRange, Set<BlockPos> excluded) {
         return Collections.emptyList();
     }
 
     /** 在箱子追踪的记忆里搜「装着目标物品的整盒（潜影盒）」所在的容器坐标，按距玩家由近到远返回。 */
-    public List<BlockPos> searchShulkerBoxWithItem(Item targetItem, BlockPos playerPos, int effectiveRange) {
+    public List<BlockPos> searchShulkerBoxWithItem(Item targetItem, BlockPos playerPos, int effectiveRange, Set<BlockPos> excluded) {
         return Collections.emptyList();
     }
 
     /** 选择配方用的快照；缓存只作成本估计，真正取料仍重新开箱核对。 */
     public record Stock(Item item, int count, BlockPos position) {}
 
-    public List<Stock> stockSnapshot(BlockPos origin, int range, boolean includeBoxes) { return List.of(); }
+    public List<Stock> stockSnapshot(BlockPos origin, int range, boolean includeBoxes, Set<BlockPos> excluded) { return List.of(); }
 
     /** 每 tick 在客户端线程读取一部分缓存；完成前返回 null，失效时返回空列表。 */
     public interface LooseStockScan {
@@ -72,7 +72,8 @@ public class ChestTrackerIntegration {
         @Override public boolean valid() { return false; }
     };
 
-    public LooseStockScan scanLoose(BlockPos origin, int range, Set<Item> items) { return UNAVAILABLE_LOOSE_SCAN; }
+    /** items 为空表示整单一次收集所有普通散装。 */
+    public LooseStockScan scanLoose(BlockPos origin, int range, Set<Item> items, Set<BlockPos> excluded) { return UNAVAILABLE_LOOSE_SCAN; }
 
     /** 把一个已同步的容器菜单直接写进箱子追踪当前加载的缓存库，不另建缓存库。 */
     public boolean cacheContainer(

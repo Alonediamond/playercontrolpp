@@ -2,6 +2,7 @@ package com.alonediamond.playercontrolpp.gui;
 
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
 import com.google.common.collect.ImmutableList;
 import fi.dy.masa.malilib.config.options.ConfigStringList;
@@ -13,21 +14,24 @@ import net.minecraft.core.BlockPos;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** 原编辑器会直接修改字符串列表，关闭时才把这份草稿写回进入界面时的世界。 */
 final class ScopedBlockMarkEditor extends GuiStringListEdit {
-    private final PlayerControlppConfigGui configScreen;
+    private final WorldMarksGui configScreen;
+    private final WorldMarkScope openedIn;
     private final ScopedBlockMarks marks;
     private final WorldMarkScope scope;
     private final List<Mark> original;
     private final boolean allowDisabled;
     private final Predicate<BlockPos> verified;
 
-    ScopedBlockMarkEditor(PlayerControlppConfigGui parent, ScopedBlockMarks marks, WorldMarkScope scope,
+    ScopedBlockMarkEditor(PlayerControlppConfigGui config, WorldMarksGui parent, ScopedBlockMarks marks, WorldMarkScope scope,
                           boolean allowDisabled, Predicate<BlockPos> verified) {
-        super(new ConfigStringList(marks.name(), ImmutableList.of()), parent, null, parent);
+        super(new ConfigStringList(marks.name(), ImmutableList.of()), config, null, parent);
+        this.openedIn = WorldMarkScope.current(Minecraft.getInstance());
         this.configScreen = parent;
         this.marks = marks;
         this.scope = scope;
@@ -35,8 +39,10 @@ final class ScopedBlockMarkEditor extends GuiStringListEdit {
         this.allowDisabled = allowDisabled;
         this.verified = verified;
         getConfig().setStrings(original.stream().map(Mark::coordinates).toList());
-        this.title = StringUtils.translate(allowDisabled
-                ? "playercontrolpp.gui.marks.container_format" : "playercontrolpp.gui.marks.station_format");
+        String format = allowDisabled ? "container_format" : "station_format";
+        if (marks == GatherMarks.BLACKLIST.marks()) format = "blacklist_format";
+        if (!scope.equals(openedIn)) format = "offline_format";
+        this.title = StringUtils.translate("playercontrolpp.gui.marks." + format);
     }
 
     @Override
@@ -46,7 +52,7 @@ final class ScopedBlockMarkEditor extends GuiStringListEdit {
         if (rows.equals(original.stream().map(Mark::coordinates).toList())) return;
 
         Minecraft mc = Minecraft.getInstance();
-        if (!scope.equals(WorldMarkScope.current(mc)) || !original.equals(marks.entries(scope))) {
+        if (!Objects.equals(openedIn, WorldMarkScope.current(mc)) || !original.equals(marks.entries(scope))) {
             configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.editor_stale");
             return;
         }
@@ -59,7 +65,7 @@ final class ScopedBlockMarkEditor extends GuiStringListEdit {
                 configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.bad_coordinates", row);
                 return;
             }
-            if (!existed.test(mark.pos()) && !verified.test(mark.pos())) {
+            if (!existed.test(mark.pos()) && (!scope.equals(openedIn) || !verified.test(mark.pos()))) {
                 configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.unverified_block", row);
                 return;
             }

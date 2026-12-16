@@ -31,6 +31,12 @@ public final class ItemTransferExecutor {
         if (ctx.transferCooldown > 0) return;
         Minecraft mc = ctx.client;
         AbstractContainerMenu menu = mc.player.containerMenu;
+        if (GatherMarks.excluded(ctx, ctx.currentContainerTarget)) {
+            ctx.exhaustedPositions.add(ctx.currentContainerTarget);
+            if (menu != mc.player.inventoryMenu) mc.player.closeContainer();
+            task.setState(State.VERIFYING);
+            return;
+        }
         boolean bound = ctx.boundLooseSource() != null;
         if (bound && (!ctx.ownsBoundLooseMenu(menu) || !ctx.isBoundLooseBlockCurrent())) {
             ContainerOpener.finishBoundVisit(ctx, task);
@@ -38,6 +44,10 @@ public final class ItemTransferExecutor {
         }
         if (menu == mc.player.inventoryMenu) {
             task.setState(State.VERIFYING);
+            return;
+        }
+        if (!bound && menu != ctx.sourceMenu) {
+            task.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
             return;
         }
         transfers.bind(menu);

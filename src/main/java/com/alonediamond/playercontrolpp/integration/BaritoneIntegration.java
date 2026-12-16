@@ -1,6 +1,9 @@
 package com.alonediamond.playercontrolpp.integration;
 
+import com.alonediamond.playercontrolpp.config.BuildMatchMode;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import java.util.function.BiPredicate;
 
 import java.util.List;
 
@@ -19,8 +22,16 @@ public class BaritoneIntegration {
     /** Mixin 注入成功时覆写为 {@code true}；未注入即联动未生效。 */
     public boolean isLoaded() { return false; }
 
+    /** 只在受本模组管理的任务中覆盖第三方选项。 */
+    public boolean protectGatherPath() { return false; }
+
+    public boolean configureBuilder(BuildMatchMode mode) { return false; }
+
     /** 让 Baritone 开始寻路到指定方块坐标。 */
     public void pathTo(BlockPos target) {}
+
+    /** 走到掉落物所在格。调用方在抵达、中断或超时时取消目标并结束回收保护。 */
+    public boolean walkToRecoveryPosition(BlockPos target) { return false; }
 
     /** 取消所有正在进行的 Baritone 寻路与自定义目标。 */
     public boolean cancelPathing() { return false; }
@@ -38,7 +49,7 @@ public class BaritoneIntegration {
     public boolean startLitematicaBuild(int schematicIndex) { return false; }
 
     /** 从投影世界截取指定 Y 层，建造目标严格限于这一层的已启用子区域。 */
-    public boolean startLitematicaLayerBuild(int schematicIndex, int worldY) { return false; }
+    public boolean startLitematicaLayerBuild(int schematicIndex, int worldY, BiPredicate<BlockPos, BlockState> include) { return false; }
 
     /** 只读第三方缓存；区段快照、后台搜索和生命周期由本模组自己管理。 */
     public List<BlockPos> cachedMiningPositions(String blockId, BlockPos origin, int radius) { return List.of(); }

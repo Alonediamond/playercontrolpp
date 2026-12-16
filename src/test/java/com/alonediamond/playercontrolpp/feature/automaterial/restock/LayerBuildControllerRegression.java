@@ -3,6 +3,10 @@ package com.alonediamond.playercontrolpp.feature.automaterial.restock;
 
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.SelectionBounds;
 import net.minecraft.core.BlockPos;
+import com.alonediamond.playercontrolpp.config.BuildMatchMode;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
 
@@ -12,10 +16,25 @@ public final class LayerBuildControllerRegression {
 
     public static int run() {
         checks = 0;
+        compareExistingBlocks();
         nextLayerSkipsGaps();
         completionRequiresStableScans();
         unknownAndMissingInvalidateConfirmation();
         return checks;
+    }
+
+    private static void compareExistingBlocks() {
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState();
+        BlockState open = door.setValue(DoorBlock.OPEN, true);
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        check(!BuildMatchMode.STRICT.matches(open, door), "严格核验已开门的状态");
+        check(BuildMatchMode.SAME_BLOCK.matches(open, door), "相同种类忽略开关");
+        check(!BuildMatchMode.SAME_BLOCK.matches(stone, door), "相同种类仍会修正错误方块");
+        check(!BuildMatchMode.SAME_BLOCK.matches(stone, air), "相同种类模式保留清理要求");
+        check(BuildMatchMode.KEEP_EXISTING.matches(stone, air), "只补空位不清理已有方块");
+        check(BuildMatchMode.KEEP_EXISTING.matches(stone, door), "只补空位不替换已有方块");
+        check(!BuildMatchMode.KEEP_EXISTING.matches(air, door), "缺失位置仍需建造");
     }
 
     private static void nextLayerSkipsGaps() {

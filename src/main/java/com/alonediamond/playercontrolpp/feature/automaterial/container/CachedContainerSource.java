@@ -1,5 +1,6 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.container;
 
+import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -27,18 +28,21 @@ public final class CachedContainerSource {
         return new Scope(range, null);
     }
 
-    public ChestTrackerIntegration.LooseStockScan scanLoose(Minecraft mc, BlockPos origin, Set<Item> items) {
+    public ChestTrackerIntegration.LooseStockScan scanLoose(GatherContext ctx, BlockPos origin, Set<Item> items) {
+        Minecraft mc = ctx.client;
         Scope scope = scope(0);
         if (mc.level == null || scope.error() != null) return ChestTrackerIntegration.UNAVAILABLE_LOOSE_SCAN;
-        if (items.isEmpty()) return ChestTrackerIntegration.EMPTY_LOOSE_SCAN;
-        return tracker.scanLoose(origin, scope.range(), items);
+        // 整单传空集合，一次扫描同时保留成品与后续可能用到的原料。
+        return tracker.scanLoose(origin, scope.range(), items, GatherMarks.forbidden(ctx));
     }
 
-    public List<BlockPos> find(Item item, BlockPos origin, int range, boolean boxesFirst, boolean includeBoxes) {
+    public List<BlockPos> find(Minecraft mc, Item item, int range, boolean boxesFirst, boolean includeBoxes, Set<BlockPos> excluded) {
+        BlockPos origin = mc.player.blockPosition();
         Set<BlockPos> found = new LinkedHashSet<>();
-        if (boxesFirst && includeBoxes) found.addAll(tracker.searchShulkerBoxWithItem(item, origin, range));
-        found.addAll(tracker.searchItem(item, origin, range));
-        if (!boxesFirst && includeBoxes) found.addAll(tracker.searchShulkerBoxWithItem(item, origin, range));
+        if (boxesFirst && includeBoxes) found.addAll(tracker.searchShulkerBoxWithItem(item, origin, range, excluded));
+        found.addAll(tracker.searchItem(item, origin, range, excluded));
+        if (!boxesFirst && includeBoxes) found.addAll(tracker.searchShulkerBoxWithItem(item, origin, range, excluded));
+        found.removeIf(pos -> GatherMarks.matches(mc.level, pos, excluded));
         return new ArrayList<>(found);
     }
 }

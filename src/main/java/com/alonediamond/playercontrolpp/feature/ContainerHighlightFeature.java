@@ -1,113 +1,149 @@
 package com.alonediamond.playercontrolpp.feature;
 
 import com.alonediamond.playercontrolpp.config.Configs;
+import com.alonediamond.playercontrolpp.config.Configs.BaritoneSettings;
+import com.alonediamond.playercontrolpp.config.HighlightSettings;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory.Category;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.render.BoxStyle;
 import com.alonediamond.playercontrolpp.render.WorldBoxRenderer;
-
+import fi.dy.masa.malilib.config.options.ConfigColor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * 在世界里高亮失败的缓存容器和自动备货当前目标。
- *
- * <p>本类只管"哪些方块、亮多久"；怎么画在
- * {@link WorldBoxRenderer}（模组自己的世界渲染器，不经过 malilib）。
- * 渲染入口在 {@code MixinLevelRenderer}，原因见那个类。
- *
- * <p>失败容器高亮按指定 tick 数自动消失；备货目标由业务每 tick 续期。
- */
+/** 在客户端 tick 选择坐标，渲染时只提交已筛选的批次。高亮不占用其他自动化功能的互斥状态。 */
 public final class ContainerHighlightFeature implements ClientFeature {
-    /** 橙色半透明框，保留容器贴图的可见度。 */
-    private static final BoxStyle STYLE = new BoxStyle(1.0F, 0.45F, 0.10F, 0.35F);
-
     private static final ContainerHighlightFeature INSTANCE = new ContainerHighlightFeature();
-
-    /** 当前要高亮的方块；去重，避免同一个位置被描两遍。 */
-    private final Set<BlockPos> positions = new LinkedHashSet<>();
-    /** 剩余显示 tick。 */
-    private int remainingTicks;
-    /** 备货方每 tick 续期，停机时即使漏掉显式清理也不会留下旧目标。 */
+    private static final int CACHE_REFRESH_TICKS = 5; // 大型选区每四分之一秒刷新范围，新开箱立即移除
+    private final MarkHighlights marks = new MarkHighlights();
+    private final Set<BlockPos> pending = new LinkedHashSet<>();
+    private final Set<BlockPos> opening = new LinkedHashSet<>();
+    private final Set<BlockPos> failed = new LinkedHashSet<>();
+    private List<BlockPos> failures = List.of();
+    private int failureTicks;
+    private int cacheRefresh;
     private BlockPos gatherTarget;
-    private int gatherTargetTicks;
+    private int gatherTicks;
+    private boolean showTarget;
 
     private ContainerHighlightFeature() {}
 
     public static ContainerHighlightFeature getInstance() { return INSTANCE; }
+    public boolean isPreviewing(Category category) { return marks.showing(category); }
+    public void togglePreview(Category category) { marks.toggle(category); }
 
-    /**
-     * 高亮一组方块。
-     *
-     * @param ticks 持续 tick 数；&lt;= 0 表示关闭高亮
-     */
-    public void highlight(Collection<BlockPos> blocks, int ticks) {
-        positions.clear();
-        remainingTicks = 0;
-        if (blocks == null || blocks.isEmpty() || ticks <= 0) return;
-        for (BlockPos pos : blocks) {
-            if (pos != null) positions.add(pos.immutable());
+    public static int configuredTicks() {
+        return Configs.CacheNearbySettings.UNCACHED_HIGHLIGHT_TICKS.getIntegerValue();
+    }
+
+    void cacheFinished(Collection<BlockPos> positions) {
+        clearCache();
+        if (!positions.isEmpty() && configuredTicks() > 0) {
+            failures = List.copyOf(positions);
+            failureTicks = configuredTicks();
         }
-        remainingTicks = ticks;
     }
 
-    /** 清掉失败容器高亮（重新运行缓存任务时用）。 */
-    public void clear() {
-        positions.clear();
-        remainingTicks = 0;
+    void clearCache() {
+        pending.clear();
+        opening.clear();
+        failed.clear();
+        failures = List.of();
+        failureTicks = cacheRefresh = 0;
     }
 
-    /** 当前容器或工作站；备货运行时每 tick 调用，传 null 清除。 */
+    /** 任务先于本功能 tick。当前 tick 保留一次，之后只有访问结束的余留时间。 */
     public void setGatherTarget(BlockPos pos) {
-        gatherTarget = pos == null ? null : pos.immutable();
-        gatherTargetTicks = pos == null ? 0 : 2;
+        if (pos == null) return;
+        gatherTarget = pos.immutable();
+        gatherTicks = 1 + BaritoneSettings.TARGET_LINGER_TICKS.getIntegerValue();
     }
 
     public void clearGatherTarget() {
-        setGatherTarget(null);
+        gatherTarget = null;
+        showTarget = false;
+        gatherTicks = 0;
     }
 
-    /**
-     * tick 只用来让高亮到期消失。
-     *
-     * <p>刻意<b>不</b>覆写 {@link ClientFeature#isActive()}：高亮不是一项"正在运行的功能"，
-     * 不该让备货、续料、容器缓存之间的互斥判断把玩家挡在门外。
-     */
+    static boolean inRange(BlockPos origin, BlockPos pos, int range) {
+        return range == 0 || origin.distSqr(pos) <= (long) range * range;
+    }
+
+    static boolean visible(Minecraft mc, BlockPos pos, int range) {
+        return inRange(mc.player.blockPosition(), pos, range)
+                && mc.level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+    }
+
     @Override
     public void onClientTick(Minecraft mc) {
-        if (remainingTicks > 0 && --remainingTicks <= 0) positions.clear();
-        if (gatherTargetTicks > 0 && --gatherTargetTicks <= 0) gatherTarget = null;
+        if (mc.level == null || mc.player == null) return;
+        marks.tick(mc);
+        updateCache(mc);
+        if (gatherTicks == 0) gatherTarget = null;
+        else gatherTicks--;
+        showTarget = gatherTarget != null && BaritoneSettings.GATHER_TARGET_HIGHLIGHT.getBooleanValue()
+                && inRange(mc.player.blockPosition(), gatherTarget, HighlightSettings.TARGET_RANGE.getIntegerValue());
+    }
+
+    private void updateCache(Minecraft mc) {
+        boolean active = SchematicSelectionContainerCacheFeature.isActive();
+        if (!active && failureTicks == 0) {
+            if (!failures.isEmpty()) clearCache();
+            return;
+        }
+        int range = HighlightSettings.CACHE_RANGE.getIntegerValue();
+        if (--cacheRefresh <= 0) {
+            cacheRefresh = CACHE_REFRESH_TICKS;
+            pending.clear();
+            failed.clear();
+            if (active && HighlightSettings.SHOW_PENDING.getBooleanValue()) {
+                SchematicSelectionContainerCacheFeature.forEachPending(pos -> addChest(mc, pending, pos, range));
+            }
+            for (BlockPos pos : failures) addChest(mc, failed, pos, range);
+        }
+        if (failureTicks > 0) failureTicks--;
+        opening.clear();
+        BlockPos target = SchematicSelectionContainerCacheFeature.openingTarget();
+        if (target != null) {
+            addChest(mc, opening, target, range);
+            pending.removeAll(opening);
+        }
+    }
+
+    private static void addChest(Minecraft mc, Set<BlockPos> group, BlockPos pos, int range) {
+        if (!visible(mc, pos, range)) return;
+        group.add(pos);
+        BlockPos other = GatherMarks.otherHalf(pos, mc.level.getBlockState(pos));
+        if (other != null && visible(mc, other, range)) group.add(other);
     }
 
     @Override
     public void onWorldChange() {
-        clear();
+        marks.clear();
+        clearCache();
         clearGatherTarget();
     }
 
-    /** 由 {@code MixinLevelRenderer} 在渲染入口末尾调用。 */
     public void renderWorld(WorldBoxRenderer renderer) {
-        if (!positions.isEmpty() && remainingTicks > 0) {
-            // 拷一份再遍历：渲染期间高亮列表可能被 tick 清空（换维度、超时）。
-            renderer.renderBoxes(new ArrayList<>(positions), STYLE);
-        }
-        if (gatherTarget != null && gatherTargetTicks > 0
-                && Configs.BaritoneSettings.GATHER_TARGET_HIGHLIGHT.getBooleanValue()) {
-            int color = Configs.BaritoneSettings.GATHER_TARGET_COLOR.getIntegerValue();
-            float opacity = Configs.BaritoneSettings.GATHER_TARGET_OPACITY.getIntegerValue() / 100.0F;
-            if (opacity <= 0.0F) return;
-            BoxStyle style = new BoxStyle(((color >> 16) & 0xFF) / 255.0F,
-                    ((color >> 8) & 0xFF) / 255.0F, (color & 0xFF) / 255.0F, opacity);
-            renderer.renderBoxes(List.of(gatherTarget), style);
+        marks.render(renderer);
+        if (HighlightSettings.SHOW_PENDING.getBooleanValue()) renderCache(renderer, pending, HighlightSettings.PENDING);
+        if (HighlightSettings.SHOW_OPENING.getBooleanValue()) renderCache(renderer, opening, HighlightSettings.OPENING);
+        renderCache(renderer, failed, HighlightSettings.FAILED);
+        if (showTarget) {
+            renderer.renderBoxes(List.of(gatherTarget), BoxStyle.of(BaritoneSettings.GATHER_TARGET_COLOR.getIntegerValue(),
+                    BaritoneSettings.GATHER_TARGET_OPACITY.getIntegerValue(),
+                    BaritoneSettings.HIGHLIGHT_THROUGH_WALLS.getBooleanValue()));
         }
     }
 
-    /** 配置项读取集中在这里。 */
-    public static int configuredTicks() {
-        return Configs.CacheNearbySettings.UNCACHED_HIGHLIGHT_TICKS.getIntegerValue();
+    private static void renderCache(WorldBoxRenderer renderer, Set<BlockPos> positions, ConfigColor color) {
+        if (positions.isEmpty()) return;
+        renderer.renderBoxes(positions, BoxStyle.of(color.getIntegerValue(),
+                HighlightSettings.CACHE_OPACITY.getIntegerValue(), HighlightSettings.CACHE_THROUGH_WALLS.getBooleanValue()));
     }
 }

@@ -1,9 +1,11 @@
 package com.alonediamond.playercontrolpp.compat;
 
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 
 /**
- * 读玩家移动键的原始按下状态。
+ * 读取移动按键和方块交互目标。
  *
  * <p>1.21.2 把 {@code Input} 上散装的 boolean 字段换成了 {@code PlayerInput} record，
  * 通过 {@code input.keyPresses} 暴露：
@@ -48,6 +50,15 @@ public final class InputCompat {
         return player.input.keyPresses.sprint();
         //#else
         //$$ return player.isSprinting();
+        //#endif
+    }
+
+    /** 26.3 方块交互包改成 record，使用组件访问器。 */
+    public static BlockPos useTarget(ServerboundUseItemOnPacket packet) {
+        //#if MC >= 260300
+        //$$ return packet.hitResult().getBlockPos();
+        //#else
+        return packet.getHitResult().getBlockPos();
         //#endif
     }
 }

@@ -3,6 +3,7 @@ package com.alonediamond.playercontrolpp.config;
 import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.MaLiLibCompat;
 import com.alonediamond.playercontrolpp.route.RouteManager;
+import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonElement;
@@ -121,12 +122,22 @@ public class Configs implements IConfigHandler {
                 KeybindSettings.PRESS_ALLOWEXTRA)
                 .apply(KEY_HOTKEYS);
 
+        public static final ConfigHotkey MARK_BLACKLIST = new ConfigHotkey(
+                "markBlacklist", "", KeybindSettings.PRESS_ALLOWEXTRA).apply(KEY_HOTKEYS);
+        public static final ConfigHotkey BLACKLIST_SELECTION = new ConfigHotkey(
+                "blacklistSelection", "", KeybindSettings.PRESS_ALLOWEXTRA).apply(KEY_HOTKEYS);
+        public static final ConfigHotkey MARK_BOX_SUPPLY = new ConfigHotkey(
+                "markBoxSupply", "", KeybindSettings.PRESS_ALLOWEXTRA).apply(KEY_HOTKEYS);
+        public static final ConfigHotkey MARK_DELIVERY = new ConfigHotkey(
+                "markDelivery", "", KeybindSettings.PRESS_ALLOWEXTRA).apply(KEY_HOTKEYS);
+
         /** 热键集合的唯一真源。 */
         public static final ImmutableList<IHotkey> HOTKEY_LIST = ImmutableList.of(
                 OPEN_CONFIG_GUI, AUTO_FORWARD, QUICK_TURN, RECORDING_TOGGLE,
                 BARITONE_AUTO_GATHER, AUTO_CACHE_NEARBY_CONTAINERS,
                 CACHE_SCHEMATIC_SELECTION_CONTAINERS, WATER_FILL_TOGGLE, MARK_CONTAINER,
-                ONE_CLICK_BUILD_RESTOCK, MARK_CRAFTING_TABLE, MARK_STONECUTTER);
+                ONE_CLICK_BUILD_RESTOCK, MARK_CRAFTING_TABLE, MARK_STONECUTTER,
+                MARK_BLACKLIST, BLACKLIST_SELECTION, MARK_BOX_SUPPLY, MARK_DELIVERY);
 
         /** 同一批热键当普通配置看；由上面推导而来，两个列表不会走偏。 */
         public static final ImmutableList<IConfigBase> OPTIONS = ImmutableList.copyOf(HOTKEY_LIST);
@@ -391,6 +402,32 @@ public class Configs implements IConfigHandler {
         public static final ConfigStringList SOLVER_STOCK_FLOORS = new ConfigStringList(
                 "solverStockFloors", ImmutableList.of(), "Whole-order minimum starting loose stock, one item ID and count per line.").apply(KEY_BARITONE);
 
+        public static final ConfigBoolean PROTECT_GATHER_PATH = new ConfigBoolean(
+                "protectGatherPath", false).apply(KEY_BARITONE);
+        public static final ConfigBoolean FETCH_EMPTY_BOXES = new ConfigBoolean(
+                "fetchEmptyBoxes", false).apply(KEY_BARITONE);
+        public static final ConfigBoolean AUTO_DELIVER = new ConfigBoolean(
+                "autoDeliver", false).apply(KEY_BARITONE);
+        public static final ConfigBoolean HIGHLIGHT_THROUGH_WALLS = new ConfigBoolean(
+                "highlightThroughWalls", false).apply(KEY_BARITONE);
+        public static final ConfigBoolean HIGHLIGHT_BLACKLIST = new ConfigBoolean(
+                "highlightBlacklist", false).apply(KEY_BARITONE);
+        public static final ConfigInteger TARGET_LINGER_TICKS = new ConfigInteger(
+                "targetLingerTicks", 20, 0, 400, false).apply(KEY_BARITONE);
+        public static final SecondsConfigOption TARGET_LINGER_SECONDS =
+                SecondsConfigOption.forTicks(TARGET_LINGER_TICKS, KEY_BARITONE);
+        public static final ConfigStringList BLACKLIST = new ConfigStringList(
+                "containerBlacklist", ImmutableList.of()).apply(KEY_BARITONE);
+        public static final ConfigStringList BOX_SUPPLY = new ConfigStringList(
+                "boxSupplyPositions", ImmutableList.of()).apply(KEY_BARITONE);
+        public static final ConfigStringList DELIVERY = new ConfigStringList(
+                "deliveryPositions", ImmutableList.of()).apply(KEY_BARITONE);
+        public static final ConfigStringList MARK_WORLD_NAMES = new ConfigStringList(
+                "markWorldNames", ImmutableList.of()).apply(KEY_BARITONE);
+
+        public static final ConfigBoolean FOLLOW_SHULKER_DROP = new ConfigBoolean(
+                "followShulkerDrop", true).apply(KEY_BARITONE);
+
         /** 磁盘键集合；GUI 按备货与追溯合成分开展示。新增项只追加，避免改动既有存储。 */
         public static final ImmutableList<IConfigBase> OPTIONS = ImmutableList.of(
                 MATERIAL_LIST_SOURCE, CLICK_COOLDOWN, INTRA_CONTAINER_CLICK_DELAY, CONTAINER_CLOSE_DELAY,
@@ -403,7 +440,9 @@ public class Configs implements IConfigHandler {
                 GATHER_TARGET_HIGHLIGHT, GATHER_TARGET_COLOR, GATHER_TARGET_OPACITY,
                 MINING_SEARCH_RADIUS, MINING_ATTEMPT_TICKS, USE_SUPPLY_SOLVER, SOLVE_WHOLE_LIST,
                 SOLVER_FEWEST_OPERATIONS, SOLVER_PREFER_KEEPING, SOLVER_WINDOW_NODES, SOLVER_WINDOW_MILLIS, SOLVER_PLACEMENT_LIMIT,
-                SOLVER_STOCK_FLOORS, SOLVER_PREFER_FINISHED, SOLVER_WHOLE_WAIT_SECONDS);
+                SOLVER_STOCK_FLOORS, SOLVER_PREFER_FINISHED, SOLVER_WHOLE_WAIT_SECONDS,
+                PROTECT_GATHER_PATH, FETCH_EMPTY_BOXES, AUTO_DELIVER, HIGHLIGHT_THROUGH_WALLS, HIGHLIGHT_BLACKLIST,
+                TARGET_LINGER_TICKS, BLACKLIST, BOX_SUPPLY, DELIVERY, MARK_WORLD_NAMES, FOLLOW_SHULKER_DROP);
     }
 
     public static class CacheNearbySettings {
@@ -455,6 +494,11 @@ public class Configs implements IConfigHandler {
                 "Marked restock containers scoped to a world and dimension.")
                 .apply(KEY_BARITONE);
 
+        public static final ConfigOptionList BUILD_MATCH_MODE = new ConfigOptionList(
+                "buildMatchMode", BuildMatchMode.STRICT).apply(KEY_BARITONE);
+        public static final ConfigBoolean DEFER_UNSUPPORTED = new ConfigBoolean(
+                "deferUnsupported", false).apply(KEY_BARITONE);
+
         /** 分层推进的方向；关闭时保持现有整张投影建造行为。 */
         public static final ConfigOptionList BUILD_LAYER_MODE = new ConfigOptionList(
                 "buildLayerMode", BuildLayerMode.OFF,
@@ -471,7 +515,7 @@ public class Configs implements IConfigHandler {
 
         public static final ImmutableList<IConfigBase> OPTIONS = ImmutableList.of(
                 RESTOCK_CONTAINER_SOURCE, RESTOCK_SHULKER_MODE, RESTOCK_STACKS_PER_ITEM, RESTOCK_CONTAINER_MAX_DISTANCE,
-                MARKED_CONTAINERS, BUILD_LAYER_MODE, BUILD_LAYER_STABLE_TICKS);
+                MARKED_CONTAINERS, BUILD_LAYER_MODE, BUILD_LAYER_STABLE_TICKS, BUILD_MATCH_MODE, DEFER_UNSUPPORTED);
     }
 
     private static ImmutableList<String> withWaterBucket(List<String> ids) {
@@ -520,7 +564,9 @@ public class Configs implements IConfigHandler {
         ConfigUtils.readConfigBase(root, "BaritoneSettings", BaritoneSettings.OPTIONS);
         ConfigUtils.readConfigBase(root, "RestockSettings", Restocks.OPTIONS);
         ConfigUtils.readConfigBase(root, "CacheNearbySettings", CacheNearbySettings.OPTIONS);
+        ConfigUtils.readConfigBase(root, "HighlightSettings", HighlightSettings.OPTIONS);
         ConfigUtils.readHotkeys(root, "Hotkeys", Hotkeys.HOTKEY_LIST);
+        ScopedBlockMarks.invalidate();
     }
 
     public static void saveToFile() {
@@ -539,6 +585,7 @@ public class Configs implements IConfigHandler {
         ConfigUtils.writeConfigBase(root, "BaritoneSettings", BaritoneSettings.OPTIONS);
         ConfigUtils.writeConfigBase(root, "RestockSettings", Restocks.OPTIONS);
         ConfigUtils.writeConfigBase(root, "CacheNearbySettings", CacheNearbySettings.OPTIONS);
+        ConfigUtils.writeConfigBase(root, "HighlightSettings", HighlightSettings.OPTIONS);
         ConfigUtils.writeHotkeys(root, "Hotkeys", Hotkeys.HOTKEY_LIST);
         MaLiLibCompat.writeJsonToFile(root, dir.resolve(CONFIG_FILE_NAME));
     }

@@ -8,6 +8,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.navigation.BaritonePathingController;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.MixedBoxReturn;
 import com.alonediamond.playercontrolpp.input.SimulatedInput;
+import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
 import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
 
 import net.minecraft.client.Minecraft;
@@ -43,6 +44,7 @@ public final class ContainerOpener {
      * 相邻的容器就抢不走这次点击。
      */
     public void openContainerWithRetry(BlockPos target, int attemptNumber, GatherContext ctx) {
+        ctx.sourceMenu = null;
         ctx.currentContainerTarget = target;
         ctx.openAttemptCount = attemptNumber;
 
@@ -50,7 +52,9 @@ public final class ContainerOpener {
         releaseKeys();
 
         boolean bound = ctx.boundLooseSource() != null;
-        if (bound && !ctx.beginBoundLooseOpen(target)) {
+        // 六邻回退与已排队的目标也要按最新标记复查。归还借盒不取物，可原路归还。
+        if ((ctx.mixedBoxReturnSlot < 0 && GatherMarks.excluded(ctx, target))
+                || (bound && !ctx.beginBoundLooseOpen(target))) {
             ctx.transferCooldown = 1;
             ctx.containerJustOpened = true;
             return;
@@ -65,7 +69,7 @@ public final class ContainerOpener {
         } catch (Exception e) {
             // useItemOn 直接失败了——退回让原版自己的射线检测来做，办法是按住右键。
             // 这个按住登记在 SimulatedInput 上，opener 停止时会被释放，不会把右键按死。
-            if (!bound) SimulatedInput.hold(ctx.client.options.keyUse, this);
+            if (!bound && GatherMarks.forbidden(ctx).isEmpty()) SimulatedInput.hold(ctx.client.options.keyUse, this);
             ctx.transferCooldown = FALLBACK_WAIT_TICKS;
             ctx.containerJustOpened = true;
         }
@@ -85,6 +89,16 @@ public final class ContainerOpener {
         // 点击已经有了结果（成或不成），两种情况都不再按住右键。
         releaseKeys();
 
+        if (ContainerMenus.isOpen(mc) && !BlockInteraction.lastUseWas(ctx.currentContainerTarget)) {
+            tsm.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
+            return;
+        }
+        if (ctx.mixedBoxReturnSlot < 0 && GatherMarks.excluded(ctx, ctx.currentContainerTarget)) {
+            ContainerMenus.close(mc);
+            ctx.exhaustedPositions.add(ctx.currentContainerTarget);
+            tsm.setState(State.VERIFYING);
+            return;
+        }
         if (ctx.boundLooseSource() != null) {
             checkBoundOpenResult(ctx, tsm);
             return;
@@ -95,8 +109,9 @@ public final class ContainerOpener {
             return;
         }
 
-        if (ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>) {
+        if (ContainerMenus.isOpen(mc) && ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>) {
             if (containerHasAnyMissingItem(ctx)) {
+                ctx.sourceMenu = mc.player.containerMenu;
                 tsm.setState(State.TRANSFERRING_ITEM);
                 ctx.transferCooldown = 4;
                 ctx.openAttemptCount = 0;
@@ -155,6 +170,7 @@ public final class ContainerOpener {
             // 全部试完之后要排除的是这个原目标，不是最后那个邻居。
             ctx.adjacentOriginTarget = ctx.currentContainerTarget;
             ctx.adjacentContainerTargets = getAdjacentContainerTargets(ctx.currentContainerTarget);
+            ctx.adjacentContainerTargets.removeIf(pos -> GatherMarks.excluded(ctx, pos));
             ctx.adjacentTryIndex = 0;
         }
 

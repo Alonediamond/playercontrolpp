@@ -44,7 +44,7 @@ final class CachedLooseStockRegression {
         AtomicBoolean current = new AtomicBoolean(true);
         CachedLooseStockScan<Storage> stale = new CachedLooseStockScan<>(
                 new BlockPos(0, 64, 0), 10, Set.of(Items.OAK_PLANKS),
-                Collections.nCopies(200, first).iterator(), Function.identity(), current::get);
+                Collections.nCopies(1200, first).iterator(), Function.identity(), current::get);
         check(stale.tick() == null, "大缓存的扫描跨 tick 推进");
         current.set(false);
         check(stale.tick().isEmpty() && !stale.valid(), "缓存世代变化丢弃已采集的库存");
@@ -59,7 +59,28 @@ final class CachedLooseStockRegression {
         } while (stock == null);
         check(stock.size() == 520 && stock.stream().mapToInt(Stock::count).sum() == 520 * 17 * 5,
                 "超过旧 8192 个扫描步骤和 512 条货源后仍完整交付库存");
-        return 4;
+        current.set(true);
+        Storage material = new Storage(primary, Blocks.BARREL, List.of(),
+                List.of(ordinary, renamed, new ItemStack(Items.STICK, 3)));
+        CachedLooseStockScan<Storage> whole = new CachedLooseStockScan<>(primary, 10, Set.of(),
+                List.of(material).iterator(), Function.identity(), current::get);
+        do {
+            stock = whole.tick();
+        } while (stock == null);
+        check(stock.equals(List.of(new Stock(Items.OAK_PLANKS, 5, primary), new Stock(Items.STICK, 3, primary))),
+                "整单首轮同时捕获成品和原料，跳过自定义物品");
+        check(whole.tick() == stock, "同一批再次读取复用冻结库存");
+        current.set(false);
+        check(whole.tick().isEmpty() && !whole.valid(), "转换配方期间缓存库切换，旧结果不能复用");
+        for (BlockPos marked : List.of(primary, connected)) {
+            CachedLooseStockScan<Storage> filtered = new CachedLooseStockScan<>(primary, 8, Set.of(), Set.of(marked),
+                    memories.iterator(), Function.identity(), () -> true);
+            do {
+                stock = filtered.tick();
+            } while (stock == null);
+            check(stock.isEmpty(), "黑名单屏蔽双箱任意一侧的成品和原料");
+        }
+        return 9;
     }
 
     private static void check(boolean condition, String message) {

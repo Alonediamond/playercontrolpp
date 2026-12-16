@@ -6,6 +6,7 @@ import com.alonediamond.playercontrolpp.config.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
@@ -47,7 +48,7 @@ final class RecipePlanner {
         if (scope.error() == null) {
             boolean boxes = Configs.BaritoneSettings.RECOGNIZE_MIXED_SHULKER_BOX.getBooleanValue();
             for (ChestTrackerIntegration.Stock stock : ChestTrackerIntegration.getInstance().stockSnapshot(
-                    ctx.client.player.blockPosition(), scope.range(), boxes)) {
+                    ctx.client.player.blockPosition(), scope.range(), boxes, GatherMarks.forbidden(ctx))) {
                 stocks.computeIfAbsent(stock.item(), ignored -> new ArrayList<>()).add(stock);
             }
         }

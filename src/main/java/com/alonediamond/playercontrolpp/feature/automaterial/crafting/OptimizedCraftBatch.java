@@ -10,8 +10,8 @@ import com.alonediamond.playercontrolpp.config.Configs.BaritoneSettings;
 import com.alonediamond.playercontrolpp.config.CraftStationSource;
 import com.alonediamond.playercontrolpp.config.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
-import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
+import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Balance;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Step;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Stock;
@@ -81,12 +81,12 @@ final class OptimizedCraftBatch {
     private final ClientLevel level;
     private final LocalPlayer player;
     private final long requirementsRevision;
+    private final long marksRevision = ScopedBlockMarks.revision();
+    private final boolean delivering = BaritoneSettings.AUTO_DELIVER.getBooleanValue();
     private final int depth;
     private final RawMaterialMode traceMode;
     private final CraftStationSource stationMode;
     private final WorldMarkScope markScope;
-    private final List<Mark> craftingTables;
-    private final List<Mark> stonecutters;
     private final Set<Item> traceStops;
     private final Item root;
     private final String rootId;
@@ -100,7 +100,7 @@ final class OptimizedCraftBatch {
     private Map<Item, Integer> promised;
     private SupplyModel.Plan acceptedPlan;
     private final Map<Item, Integer> protectedStock;
-    private final Map<Item, Integer> completedReserves;
+    private FutureTask<SupplyModel.Delivery> stockProbe;
     private final Set<String> preferKeeping;
     private final List<String> floorSettings;
     private final SupplyModel.Policy policy;
@@ -126,6 +126,8 @@ final class OptimizedCraftBatch {
     private List<Step> steps = List.of();
     private SupplySchedule schedule;
     private WholeCapture wholeCapture;
+    private final List<SupplyModel.Goal> goals = new ArrayList<>();
+    private final Map<String, Long> totals = new HashMap<>();
     private Map<Item, Integer> targets;
 
     OptimizedCraftBatch(GatherContext ctx, Item root, RawNode tree, int target, Set<BlockPos> excluded) {
@@ -143,9 +145,8 @@ final class OptimizedCraftBatch {
         this.stationMode = (CraftStationSource) BaritoneSettings.CRAFT_STATION_SOURCE.getOptionListValue();
         this.wholeOrder = protectedStock != null;
         this.preferFinished = BaritoneSettings.SOLVER_PREFER_FINISHED.getBooleanValue();
-        this.checkingFinished = wholeOrder && preferFinished;
+        this.checkingFinished = wholeOrder && (preferFinished || wait.seconds() > 0);
         this.protectedStock = wholeOrder ? new HashMap<>(protectedStock) : Map.of();
-        this.completedReserves = wholeOrder ? Map.copyOf(protectedStock) : Map.of();
         this.policy = selectedPolicy();
         this.preferKeeping = Set.copyOf(BaritoneSettings.SOLVER_PREFER_KEEPING.getStrings());
         this.floorSettings = List.copyOf(BaritoneSettings.SOLVER_STOCK_FLOORS.getStrings());
@@ -154,8 +155,6 @@ final class OptimizedCraftBatch {
         this.markScope = WorldMarkScope.current(ctx.client);
         this.tableAvailable = stationAvailable(CraftStationManager.Kind.CRAFTING_TABLE);
         this.cutterAvailable = stationAvailable(CraftStationManager.Kind.STONECUTTER);
-        this.craftingTables = CraftStationManager.Kind.CRAFTING_TABLE.marks().entries(markScope);
-        this.stonecutters = CraftStationManager.Kind.STONECUTTER.marks().entries(markScope);
         this.traceStops = LitematListIntegration.getInstance().rawTraceStops();
         this.root = root;
         this.rootId = id(root);
@@ -191,7 +190,8 @@ final class OptimizedCraftBatch {
     boolean isCurrent(GatherContext ctx) {
         return ctx.client.level == level && ctx.client.player == player
                 && !player.isCreative() && !player.isSpectator()
-                && ctx.requirements.revision() == requirementsRevision
+                && ctx.requirements.revision() == requirementsRevision && (scan == null || scan.valid())
+                && marksRevision == ScopedBlockMarks.revision() && delivering == BaritoneSettings.AUTO_DELIVER.getBooleanValue()
                 && BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()
                 && BaritoneSettings.SOLVE_WHOLE_LIST.getBooleanValue() == wholeOrder
                 && selectedPolicy() == policy && preferKeeping.equals(Set.copyOf(BaritoneSettings.SOLVER_PREFER_KEEPING.getStrings()))
@@ -201,8 +201,6 @@ final class OptimizedCraftBatch {
                 && timeMillis == BaritoneSettings.SOLVER_WINDOW_MILLIS.getIntegerValue())
                 && BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue() == traceMode
                 && BaritoneSettings.CRAFT_STATION_SOURCE.getOptionListValue() == stationMode
-                && CraftStationManager.Kind.CRAFTING_TABLE.marks().entries(markScope).equals(craftingTables)
-                && CraftStationManager.Kind.STONECUTTER.marks().entries(markScope).equals(stonecutters)
                 && configuredDepth() == depth && (recipes == null || recipes.isCurrent(ctx.client))
                 && (!wholeOrder || traceStops == null || traceStopsCurrent());
     }
@@ -234,10 +232,12 @@ final class OptimizedCraftBatch {
     Progress advance(GatherContext ctx) {
         if (!isCurrent(ctx)) return Progress.STALE;
         if (future != null) return poll(ctx);
-        if (wholeOrder && wait.expired()) return Progress.LIMIT;
+        if (wholeOrder && wait.expired()) return usePublished(ctx);
         if (!wholeOrder && ++ticks > CAPTURE_TICK_LIMIT) return Progress.LIMIT;
         if (recipes == null || traceStops == null || depth < 0 || depth == 0 && !wholeOrder) return Progress.UNAVAILABLE;
-        if (!checkingFinished && !recipes.tick(ctx.client)) return Progress.PENDING;
+        // 读缓存和整理配方各有独立的每 tick 软预算。查成品时也预热配方，缺货时不用从头等。
+        boolean recipeReady = recipes.tick(ctx.client);
+        if (!checkingFinished && !recipeReady) return Progress.PENDING;
         if (targets == null) {
             List<MaterialItemEntry> candidates = ctx.requirements.entries().stream()
                     .filter(entry -> !traceStops.contains(entry.item) && !ctx.tracedItems.contains(entry.item))
@@ -245,12 +245,13 @@ final class OptimizedCraftBatch {
             targets = windowTargets(root, target, candidates, item -> recipes.recipesFor(id(item)), ctx::countHeld);
             for (Item item : targets.keySet()) enqueue(id(item), 0);
         }
+        if (!checkingFinished && wholeCapture == null && !graph.isEmpty()) {
+            Progress progress = captureGraph();
+            if (progress != Progress.READY) return progress;
+        }
         if (scan == null) {
-            if (!checkingFinished) {
-                Progress progress = captureGraph();
-                if (progress != Progress.READY) return progress;
-            }
-            scan = new CachedContainerSource().scanLoose(ctx.client, origin, Set.copyOf(items.values()));
+            scan = new CachedContainerSource().scanLoose(ctx, origin,
+                    checkingFinished ? Set.of() : Set.copyOf(items.values()));
             if (scan == ChestTrackerIntegration.UNAVAILABLE_LOOSE_SCAN) return Progress.UNAVAILABLE;
         }
         List<ChestTrackerIntegration.Stock> cached = scan.tick();
@@ -382,9 +383,9 @@ final class OptimizedCraftBatch {
     private final class WholeCapture {
         private final Function<Item, Balance> inventory;
         private final Iterator<Map.Entry<String, Item>> catalogItems = items.entrySet().iterator();
+        private final boolean extending = !initialBalances.isEmpty();
         private final Iterator<ChestTrackerIntegration.Stock> rows;
-        private final List<SupplyModel.Goal> goals = new ArrayList<>();
-        private final Map<String, Long> totals = new HashMap<>();
+
         private final Map<String, Integer> floors;
 
         WholeCapture(GatherContext ctx, List<ChestTrackerIntegration.Stock> cached, Map<String, Integer> floors) {
@@ -408,24 +409,21 @@ final class OptimizedCraftBatch {
             do {
                 if (catalogItems.hasNext()) {
                     Map.Entry<String, Item> entry = catalogItems.next();
-                    capturePlayerItem(entry.getKey(), entry.getValue());
+                    if (!initialBalances.containsKey(entry.getValue())) capturePlayerItem(entry.getKey(), entry.getValue());
                 } else if (rows.hasNext()) {
                     ChestTrackerIntegration.Stock row = rows.next();
-                    if (!excluded.contains(row.position())) addStock(cachedStock(row));
+                    if (items.containsKey(id(row.item())) && !(extending && targets.containsKey(row.item()))
+                            && !excluded.contains(row.position())) addStock(cachedStock(row));
                 } else {
                     Map<String, Integer> effective = new HashMap<>();
                     floors.forEach((id, floor) -> {
                         Balance balance = initialBalances.get(items.get(id));
                         if (balance != null) effective.put(id, WholeOrderStock.additionalFloor(balance, floor, totals.getOrDefault(id, 0L)));
                     });
-                    if (checkingFinished && !WholeOrderStock.finishedCover(goals, totals, effective)) {
-                        // 只扫描成品的结果不能用于原料分配。重新冻结完整快照，期间没有交互或库存扣账。
+                    if (checkingFinished && !(preferFinished && WholeOrderStock.finishedCover(goals, totals, effective))) {
+                        // 已发布的取货动作按下标指向 stock。后续只追加新原料，严禁重排或复用别批次的下标。
+                        if (wait.seconds() > 0 && !stock.isEmpty()) probeStock(goals, effective);
                         checkingFinished = false;
-                        initialBalances.clear();
-                        protectedStock.clear();
-                        protectedStock.putAll(completedReserves);
-                        stock.clear();
-                        scan = null;
                         wholeCapture = null;
                         return Progress.PENDING;
                     }
@@ -457,6 +455,18 @@ final class OptimizedCraftBatch {
         return new Stock(new SupplyModel.Source(row.position().toShortString(), id(row.item()), row.count(), cost), row.position());
     }
 
+    /** 深层配方尚未就绪时，后台只试一次现货。与完整规划共用单线程，后者可以覆盖早期候选。 */
+    private void probeStock(List<SupplyModel.Goal> goals, Map<String, Integer> floors) {
+        SupplyModel.Request request = new SupplyModel.Request(new SupplyModel.Catalog(List.of()),
+                stock.stream().map(Stock::model).toList(), List.copyOf(goals), floors, preferKeeping,
+                Set.of(), 0, policy, SupplyModel.Mode.PREPARE);
+        WholeOrderWait deadline = wait;
+        AtomicReference<SupplyModel.Delivery> latest = candidate;
+        stockProbe = new FutureTask<>(() -> WholeOrderSolver.planForGathering(request, true,
+                () -> latest.get() != null || deadline.expired(), latest::set));
+        WORKER.execute(stockProbe);
+    }
+
     private Progress dispatch(List<SupplyModel.Goal> goals, Map<String, Integer> floors) {
         Set<String> stopIds = new HashSet<>();
         for (Item item : traceStops) stopIds.add(id(item));
@@ -484,8 +494,7 @@ final class OptimizedCraftBatch {
         if (!future.isDone() && wholeOrder && wait.expired() && future.cancel(true)) {
             // 工作线程可能还在排队或计算一个节点。只取该快照已发布的完整候选，无需阻塞客户端。
             WORKER.remove(future);
-            delivery = candidate.get();
-            if (delivery == null) return Progress.LIMIT;
+            return usePublished(ctx);
         } else if (!future.isDone()) {
             return Progress.PENDING;
         } else if (future.state() == Future.State.FAILED) {
@@ -496,6 +505,16 @@ final class OptimizedCraftBatch {
         } else {
             return Progress.STALE;
         }
+        if (wholeOrder && delivery.result().status() == SupplyModel.Status.UNKNOWN_LIMIT) return usePublished(ctx);
+        return accept(ctx, delivery);
+    }
+
+    private Progress usePublished(GatherContext ctx) {
+        SupplyModel.Delivery ready = candidate.get();
+        return ready == null ? Progress.LIMIT : accept(ctx, ready);
+    }
+
+    private Progress accept(GatherContext ctx, SupplyModel.Delivery delivery) {
         if (!traceStopsCurrent()) return Progress.STALE;
         Function<Item, Balance> current = currentBalances(ctx);
         if (wholeOrder && (initialBalances.entrySet().stream().anyMatch(entry -> !entry.getValue().equals(current.apply(entry.getKey())))
@@ -555,6 +574,11 @@ final class OptimizedCraftBatch {
     }
 
     void cancel() {
+        if (stockProbe != null) {
+            stockProbe.cancel(true);
+            WORKER.remove(stockProbe);
+            stockProbe = null;
+        }
         if (future != null) {
             future.cancel(true);
             WORKER.remove(future);
@@ -576,7 +600,8 @@ final class OptimizedCraftBatch {
         }
         Map<Item, Balance> current = new HashMap<>();
         return item -> current.computeIfAbsent(item, key -> new Balance(
-                owned.owned(key), plain.getOrDefault(key, 0), reserve.applyAsInt(key)));
+                ctx.delivery.accounted(key, owned.owned(key)), plain.getOrDefault(key, 0),
+                Math.max(ctx.delivery.delivered(key), reserve.applyAsInt(key))));
     }
 
     private static SupplyModel.Hint hint(RawNode node, int depth, int[] remainingNodes) {

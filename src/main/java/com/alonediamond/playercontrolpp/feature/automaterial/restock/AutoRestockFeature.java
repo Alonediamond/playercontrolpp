@@ -4,6 +4,8 @@ import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.compat.SlotActionCompat;
 import com.alonediamond.playercontrolpp.config.BuildLayerMode;
+import com.alonediamond.playercontrolpp.config.BuildMatchMode;
+import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
 import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.config.RestockContainerSource;
 import com.alonediamond.playercontrolpp.feature.AutoCacheNearbyContainersFeature;
@@ -13,6 +15,7 @@ import com.alonediamond.playercontrolpp.feature.SchematicSelectionContainerCache
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
@@ -139,6 +142,7 @@ public class AutoRestockFeature implements ClientFeature {
 
     private int containerIndex;
     private BlockPos currentContainerTarget;
+    private AbstractContainerMenu sourceMenu;
     private int pathingTicks;
     private int stuckTicks;
     private int openCooldown;
@@ -184,12 +188,27 @@ public class AutoRestockFeature implements ClientFeature {
     @Override
     public void onClientTick(Minecraft mc) {
         if (!active) return;
+        try {
+            tickRestock(mc);
+        } catch (RuntimeException error) {
+            stop(null);
+            throw error;
+        }
+    }
+
+    private void tickRestock(Minecraft mc) {
         if (mc.player == null || mc.player.isDeadOrDying()) {
             stop(null);
             return;
         }
 
-        ContainerHighlightFeature.getInstance().setGatherTarget(currentContainerTarget);
+        boolean visiting = state == State.PATHING || state == State.OPENING || state == State.TRANSFERRING;
+        if (visiting && GatherMarks.blocked(mc, currentContainerTarget)) {
+            baritone.cancelPathing();
+            nextContainer(mc);
+            return;
+        }
+        ContainerHighlightFeature.getInstance().setGatherTarget(visiting ? currentContainerTarget : null);
         if (deferTicks > 0) {
             deferTicks--;
             return;
@@ -244,6 +263,19 @@ public class AutoRestockFeature implements ClientFeature {
         }
         resetRunState();
 
+        BuildMatchMode match = (BuildMatchMode) Configs.Restocks.BUILD_MATCH_MODE.getOptionListValue();
+        if (!baritone.configureBuilder(match)) {
+            MessageUtil.sendActionBar(mc, "playercontrolpp.message.restock.build_failed");
+            return;
+        }
+        try {
+            startBuilder(mc);
+        } finally {
+            if (!active) BaritoneOverrides.clear();
+        }
+    }
+
+    private void startBuilder(Minecraft mc) {
         // 已经在跑的建造不去打扰——玩家可能是自己用 #litematica 起的，现在才想加上续料。
         if (Configs.Restocks.BUILD_LAYER_MODE.getOptionListValue() != BuildLayerMode.OFF) {
             if (!layers.start()) {
@@ -263,7 +295,9 @@ public class AutoRestockFeature implements ClientFeature {
     }
 
     private void stop(String messageKey) {
+        ContainerHighlightFeature.getInstance().clearGatherTarget();
         baritone.cancelPathing();
+        BaritoneOverrides.clear();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
             mc.player.closeContainer();
@@ -290,6 +324,7 @@ public class AutoRestockFeature implements ClientFeature {
         shulkerQueue.clear();
         containerIndex = 0;
         currentContainerTarget = null;
+        sourceMenu = null;
         pathingTicks = 0;
         stuckTicks = 0;
         openCooldown = 0;
@@ -309,7 +344,13 @@ public class AutoRestockFeature implements ClientFeature {
         if (layers.isActive()) {
             switch (layers.tick(mc)) {
                 case COMPLETE -> {
-                    stop("playercontrolpp.message.restock.build_finished");
+                    int unresolved = layers.unresolved();
+                    if (unresolved > 0) {
+                        stop(null);
+                        MessageUtil.sendActionBar(mc, "playercontrolpp.message.restock.unsupported", unresolved);
+                    } else {
+                        stop("playercontrolpp.message.restock.build_finished");
+                    }
                     return;
                 }
                 case CHANGED -> {
@@ -464,8 +505,8 @@ public class AutoRestockFeature implements ClientFeature {
             Set<BlockPos> found = new HashSet<>();
             for (RestockMaterials.Need need : materials.needs()) {
                 if (looseCount(mc, need.item()) >= need.target()) continue;
-                found.addAll(source.find(need.item(), mc.player.blockPosition(), scope.range(), false,
-                        shulkerModeEnabled() && quickShulker.isLoaded()));
+                found.addAll(source.find(mc, need.item(), scope.range(), false,
+                        shulkerModeEnabled() && quickShulker.isLoaded(), GatherMarks.blacklist(mc)));
             }
             containerQueue.addAll(found);
             containerQueue.sort(Comparator.comparingDouble(pos -> pos.distSqr(mc.player.blockPosition())));
@@ -502,14 +543,16 @@ public class AutoRestockFeature implements ClientFeature {
     }
 
     private void navigateToCurrentContainer(Minecraft mc) {
-        while (markedContainerTrip && containerIndex < containerQueue.size()
-                && containerManager.availability(mc.level, containerQueue.get(containerIndex)) == Availability.INVALID) {
+        while (containerIndex < containerQueue.size()
+                && (GatherMarks.blocked(mc, containerQueue.get(containerIndex)) || markedContainerTrip
+                && containerManager.availability(mc.level, containerQueue.get(containerIndex)) == Availability.INVALID)) {
             containerIndex++;
         }
         if (containerIndex >= containerQueue.size()) {
             afterContainers(mc);
             return;
         }
+        sourceMenu = null;
         currentContainerTarget = containerQueue.get(containerIndex);
         pathingTicks = 0;
         stuckTicks = 0;
@@ -626,9 +669,14 @@ public class AutoRestockFeature implements ClientFeature {
             return;
         }
         if (ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>) {
+            if (!BlockInteraction.lastUseWas(currentContainerTarget)) {
+                stop("playercontrolpp.message.baritone.transfer_interrupted");
+                return;
+            }
             openRetries = 0;
             transferCooldown = 0;
             dryTicks = 0;
+            sourceMenu = mc.player.containerMenu;
             state = State.TRANSFERRING;
         } else {
             openRetries++;
@@ -644,7 +692,8 @@ public class AutoRestockFeature implements ClientFeature {
 
     private void tickTransferring(Minecraft mc) {
         // 界面没了（服务端关的，或我们自己关的）——再往里点击也没有意义。
-        if (!(ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>)) {
+        if (mc.player.containerMenu != sourceMenu || sourceMenu == mc.player.inventoryMenu
+                || !(ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>)) {
             nextContainer(mc);
             return;
         }
@@ -817,6 +866,7 @@ public class AutoRestockFeature implements ClientFeature {
             mc.player.closeContainer();
         }
         currentContainerTarget = null;
+        sourceMenu = null;
         containerQueue.clear();
         shulkerQueue.clear();
 

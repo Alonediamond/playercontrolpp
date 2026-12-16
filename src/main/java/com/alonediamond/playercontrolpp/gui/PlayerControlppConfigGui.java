@@ -9,20 +9,15 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import com.alonediamond.playercontrolpp.compat.DrawCtx;
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
-import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
 import com.alonediamond.playercontrolpp.config.Configs;
+import com.alonediamond.playercontrolpp.gui.ConfigSections.Section;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
-import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
-import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
-import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftStationManager.Kind;
-import com.alonediamond.playercontrolpp.feature.automaterial.restock.MarkedContainerManager;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.route.RouteManager;
 
 import fi.dy.masa.malilib.config.IConfigBase;
 import fi.dy.masa.malilib.gui.GuiConfigsBase.ConfigOptionWrapper;
 import fi.dy.masa.malilib.gui.GuiConfigsBase;
-import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.gui.button.IButtonActionListener;
@@ -31,13 +26,11 @@ import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.function.Predicate;
 
 public class PlayerControlppConfigGui extends GuiConfigsBase {
 
@@ -46,6 +39,7 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
     private static ConfigGuiTab selectedTab = ConfigGuiTab.HOTKEYS;
     private int listTop = 52;
     private boolean initialized;
+    private int sectionIndex;
 
     public PlayerControlppConfigGui(Screen parent) {
         super(10, 98, MOD_ID, parent, "playercontrolpp.gui.title");
@@ -58,10 +52,22 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
         }
         List<TabButton> tabs = layoutTabs();
         listTop = tabs.isEmpty() ? 52 : tabs.getLast().y() + 26;
-        Minecraft mc = Minecraft.getInstance();
-        WorldMarkScope scope = WorldMarkScope.current(mc);
-        boolean showMarks = scope != null && (selectedTab == ConfigGuiTab.CRAFTING || selectedTab == ConfigGuiTab.RESTOCK);
-        if (showMarks) listTop += 22;
+        List<Section> sections = ConfigSections.forTab(selectedTab);
+        List<ButtonGeneric> sectionButtons = new ArrayList<>();
+        if (!sections.isEmpty()) {
+            int left = 10;
+            for (Section section : sections) {
+                String label = section.title();
+                int size = getStringWidth(label) + 14;
+                if (left > 10 && left + size > width - 10) {
+                    left = 10;
+                    listTop += 22;
+                }
+                sectionButtons.add(new ButtonGeneric(left, listTop, size, 20, label));
+                left += size + 3;
+            }
+            listTop += 24;
+        }
         setListPosition(10, listTop);
         if (initialized) {
             saveCurrentList();
@@ -77,56 +83,15 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
             button.setEnabled(tab.tab() != selectedTab);
             addButton(button, new ButtonListener(tab.tab(), this));
         }
-        if (showMarks) addMarkButtons(mc, scope);
-    }
-
-    private void addMarkButtons(Minecraft mc, WorldMarkScope scope) {
-        int x = 10;
-        if (selectedTab == ConfigGuiTab.CRAFTING) {
-            x = addMarkButton(x, "crafting_tables", Kind.CRAFTING_TABLE.marks(), scope, false,
-                    pos -> Kind.CRAFTING_TABLE.availability(mc.level, pos) == Availability.VALID);
-            x = addMarkButton(x, "stonecutters", Kind.STONECUTTER.marks(), scope, false,
-                    pos -> Kind.STONECUTTER.availability(mc.level, pos) == Availability.VALID);
-        } else {
-            MarkedContainerManager containers = MarkedContainerManager.getInstance();
-            x = addMarkButton(x, "containers", containers.marks(), scope, true,
-                    pos -> containers.availability(mc.level, pos) == Availability.VALID);
+        for (int i = 0; i < sectionButtons.size(); i++) {
+            int index = i;
+            ButtonGeneric button = sectionButtons.get(i);
+            button.setEnabled(index != sectionIndex);
+            addButton(button, (clicked, mouse) -> {
+                sectionIndex = index;
+                initGui();
+            });
         }
-        ButtonGeneric importButton = markButton(x, "import_legacy");
-        addButton(importButton, (button, mouseButton) -> importLegacyMarks(mc, scope));
-    }
-
-    private int addMarkButton(int x, String label, ScopedBlockMarks marks, WorldMarkScope scope,
-                              boolean allowDisabled, Predicate<BlockPos> verified) {
-        ButtonGeneric button = markButton(x, label);
-        addButton(button, (clicked, mouseButton) -> {
-            Minecraft mc = Minecraft.getInstance();
-            if (!scope.equals(WorldMarkScope.current(mc))) return;
-            saveCurrentList();
-            ScreenCompat.setScreen(mc, new ScopedBlockMarkEditor(this, marks, scope, allowDisabled, verified));
-        });
-        return x + button.getWidth() + 2;
-    }
-
-    private ButtonGeneric markButton(int x, String key) {
-        String label = StringUtils.translate("playercontrolpp.gui.marks." + key);
-        return new ButtonGeneric(x, listTop - 24, getStringWidth(label) + 10, 20, label);
-    }
-
-    private void importLegacyMarks(Minecraft mc, WorldMarkScope scope) {
-        if (!scope.equals(WorldMarkScope.current(mc))) return;
-        int imported = 0;
-        if (selectedTab == ConfigGuiTab.CRAFTING) {
-            for (Kind kind : Kind.values()) {
-                imported += kind.marks().importLegacy(scope,
-                        pos -> kind.availability(mc.level, pos) == Availability.VALID);
-            }
-        } else {
-            MarkedContainerManager containers = MarkedContainerManager.getInstance();
-            imported = containers.marks().importLegacy(scope,
-                    pos -> containers.availability(mc.level, pos) == Availability.VALID);
-        }
-        addMessage(MessageType.INFO, "playercontrolpp.message.marks.imported", imported);
     }
 
     private List<TabButton> layoutTabs() {
@@ -160,6 +125,7 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
     private void switchTab(ConfigGuiTab tab) {
         if (selectedTab == tab) return;
         selectedTab = tab;
+        sectionIndex = 0;
         initGui();
     }
 
@@ -206,57 +172,14 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
             case SETTINGS:
                 List<IConfigBase> settings = new ArrayList<>(Configs.Settings.OPTIONS);
                 settings.removeAll(Configs.Settings.RECORDING_OPTIONS);
-                settings.addAll(Configs.CacheNearbySettings.OPTIONS);
-                replaceOption(settings, Configs.CacheNearbySettings.UNCACHED_HIGHLIGHT_TICKS,
-                        Configs.CacheNearbySettings.UNCACHED_HIGHLIGHT_SECONDS);
+                settings.add(Configs.CacheNearbySettings.CONTAINER_WHITELIST);
                 return ConfigOptionWrapper.createFor(settings);
+            case HIGHLIGHTS:
             case GATHER:
-                return ConfigOptionWrapper.createFor(List.of(
-                        Configs.Hotkeys.BARITONE_AUTO_GATHER,
-                        Configs.BaritoneSettings.MATERIAL_LIST_SOURCE,
-                        Configs.BaritoneSettings.CLICK_COOLDOWN,
-                        Configs.BaritoneSettings.INTRA_CONTAINER_CLICK_DELAY,
-                        Configs.BaritoneSettings.CONTAINER_CLOSE_DELAY,
-                        Configs.BaritoneSettings.SHULKER_BOX_PRIORITY_THRESHOLD,
-                        Configs.BaritoneSettings.RECOGNIZE_MIXED_SHULKER_BOX,
-                        Configs.BaritoneSettings.AUTO_STORE_TO_SHULKER,
-                        Configs.BaritoneSettings.SHULKER_STORAGE_MODE,
-                        Configs.BaritoneSettings.SHULKER_PLACE_RADIUS,
-                        Configs.BaritoneSettings.ALLOW_NUDGE_FOR_PLACEMENT,
-                        Configs.BaritoneSettings.ENABLE_GLOBAL_IGNORE,
-                        Configs.BaritoneSettings.GLOBAL_IGNORE_LIST,
-                        Configs.BaritoneSettings.GATHER_TARGET_HIGHLIGHT,
-                        Configs.BaritoneSettings.GATHER_TARGET_COLOR,
-                        Configs.BaritoneSettings.GATHER_TARGET_OPACITY));
             case CRAFTING:
-                return ConfigOptionWrapper.createFor(List.of(
-                        Configs.BaritoneSettings.RAW_MATERIAL_CRAFT_MODE,
-                        Configs.BaritoneSettings.USE_SUPPLY_SOLVER,
-                        Configs.BaritoneSettings.SOLVE_WHOLE_LIST,
-                        Configs.BaritoneSettings.SOLVER_WHOLE_WAIT_SECONDS,
-                        Configs.BaritoneSettings.SOLVER_PREFER_FINISHED,
-                        Configs.BaritoneSettings.SOLVER_FEWEST_OPERATIONS,
-                        Configs.BaritoneSettings.SOLVER_PREFER_KEEPING,
-                        Configs.BaritoneSettings.SOLVER_STOCK_FLOORS,
-                        Configs.BaritoneSettings.SOLVER_WINDOW_NODES,
-                        Configs.BaritoneSettings.SOLVER_WINDOW_MILLIS,
-                        Configs.BaritoneSettings.SOLVER_PLACEMENT_LIMIT,
-                        Configs.BaritoneSettings.RAW_MATERIAL_MAX_DEPTH,
-                        Configs.BaritoneSettings.MINING_STALL_SECONDS,
-                        Configs.BaritoneSettings.MINING_SEARCH_RADIUS,
-                        Configs.BaritoneSettings.MINING_ATTEMPT_SECONDS,
-                        Configs.BaritoneSettings.CRAFT_STATION_SOURCE,
-                        Configs.Hotkeys.MARK_CRAFTING_TABLE,
-                        Configs.Hotkeys.MARK_STONECUTTER));
             case RESTOCK:
-                List<IConfigBase> restockOptions = new ArrayList<>();
-                restockOptions.add(Configs.Hotkeys.ONE_CLICK_BUILD_RESTOCK);
-                restockOptions.add(Configs.Hotkeys.MARK_CONTAINER);
-                restockOptions.addAll(Configs.Restocks.OPTIONS);
-                restockOptions.remove(Configs.Restocks.MARKED_CONTAINERS);
-                replaceOption(restockOptions, Configs.Restocks.BUILD_LAYER_STABLE_TICKS,
-                        Configs.Restocks.BUILD_LAYER_STABLE_SECONDS);
-                return ConfigOptionWrapper.createFor(restockOptions);
+                return ConfigOptionWrapper.createFor(ConfigSections.forTab(selectedTab).get(sectionIndex).options());
+            case MARKS:
             case MATERIAL_QUEUE:
                 return Collections.emptyList();
             case ROUTES:
@@ -265,11 +188,6 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
                 return ConfigOptionWrapper.createFor(Configs.Settings.RECORDING_OPTIONS);
         }
         return Collections.emptyList();
-    }
-
-    private static void replaceOption(List<IConfigBase> options, IConfigBase stored, IConfigBase displayed) {
-        int index = options.indexOf(stored);
-        if (index >= 0) options.set(index, displayed);
     }
 
     //#if MC >= 260000
@@ -315,6 +233,8 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
         GATHER("playercontrolpp.gui.tab.gather"),
         CRAFTING("playercontrolpp.gui.tab.crafting"),
         RESTOCK("playercontrolpp.gui.tab.restock"),
+        MARKS("playercontrolpp.gui.marks.title"),
+        HIGHLIGHTS("playercontrolpp.gui.tab.highlights"),
         MATERIAL_QUEUE("playercontrolpp.gui.tab.material_queue");
 
         private final String translationKey;
@@ -339,7 +259,10 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
     private record ButtonListener(ConfigGuiTab tab, PlayerControlppConfigGui parent) implements IButtonActionListener {
         @Override
         public void actionPerformedWithButton(ButtonBase button, int mouseButton) {
-            if (tab == ConfigGuiTab.ROUTES) {
+            if (tab == ConfigGuiTab.MARKS) {
+                parent.saveCurrentList();
+                ScreenCompat.setScreen(Minecraft.getInstance(), new WorldMarksGui(parent));
+            } else if (tab == ConfigGuiTab.ROUTES) {
                 ScreenCompat.setScreen(Minecraft.getInstance(), new RouteListGui(parent));
             } else if (tab == ConfigGuiTab.RECORDING) {
                 ScreenCompat.setScreen(Minecraft.getInstance(), new RecordingListGui(parent));

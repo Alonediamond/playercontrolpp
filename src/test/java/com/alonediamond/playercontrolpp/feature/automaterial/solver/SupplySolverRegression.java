@@ -90,6 +90,7 @@ public final class SupplySolverRegression {
         concreteWarehouse();
         distributedWarehouse();
         partialOrdersShareStock();
+        publishBeforeRecipeIndex();
         timedSurvivalOrder();
         certifiedAndTimedCosts();
         return checks;
@@ -114,6 +115,21 @@ public final class SupplySolverRegression {
         for (int i : List.of(1, 2, 4, 6, 9, 11, 13, 15, 17)) recipes.add(RecipeFixtures.read(goals.get(i).item()));
         recipes.add(RecipeFixtures.read("minecraft:stick"));
         return request(recipes, warehouse, goals, 5);
+    }
+
+    private void publishBeforeRecipeIndex() {
+        List<Recipe> alternatives = new ArrayList<>();
+        for (int i = 0; i < 128; i++) {
+            alternatives.add(simple("variant" + i, "part" + i, 1, List.of(new Slot(List.of("wood")))));
+        }
+        Request order = request(alternatives, List.of(stock("ready", 16), stock("wood", 1)),
+                List.of(goal("ready", 16), goal("part0", 1)), 4);
+        // 不依赖机器速度。逐配方索引会超过这次检查限额，现货分配只需很少的检查。
+        int[] checksLeft = { 40 };
+        Delivery first = WholeOrderSolver.planForGathering(order, false, () -> --checksLeft[0] <= 0, null);
+        check(first.partial() && first.units().equals(Map.of("ready", 16L))
+                && first.result().status() == Status.FEASIBLE_LIMIT, "配方索引时到期仍保留已冻结的现货方案");
+        replayDelivery(order, first);
     }
 
     private void timedSurvivalOrder() {

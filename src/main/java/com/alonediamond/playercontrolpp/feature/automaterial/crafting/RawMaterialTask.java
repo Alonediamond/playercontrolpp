@@ -14,6 +14,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatch
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialPlan.Frame;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.ShulkerBoxAccess;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
+import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration.RawNode;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
@@ -245,7 +246,13 @@ public final class RawMaterialTask {
             case SURVEY -> {
                 if (MiningSources.survey().ready()) afterGatherFailed(ctx, tsm, dispatchedItem, true);
             }
-            case MINING -> miningTick(ctx, tsm);
+            case MINING -> {
+                try {
+                    miningTick(ctx, tsm);
+                } finally {
+                    if (stage != Stage.MINING) BaritoneOverrides.mining(false);
+                }
+            }
             case CRAFT -> craftTick(ctx, tsm);
             default -> { }
         }
@@ -255,6 +262,7 @@ public final class RawMaterialTask {
     public void cancel(Minecraft mc) {
         if (this.stage == Stage.MINING) {
             this.baritone.cancelMining();
+            BaritoneOverrides.mining(false);
         }
         this.crafting.cancel(mc);
         reset();
@@ -458,7 +466,7 @@ public final class RawMaterialTask {
 
     private static int reservedFor(GatherContext ctx, Frame frame, Item item) {
         int reserve = ctx.targetFor(item);
-        if (ctx.remainderStock != null) reserve = Math.max(reserve, ctx.remainderStock.carriedFloor(item));
+        if (ctx.remainderStock != null) reserve = Math.max(reserve, ctx.delivery.accounted(item, ctx.remainderStock.carriedFloor(item)));
         return RawMaterialPlan.reservedFor(frame, item, reserve);
     }
 
@@ -781,10 +789,20 @@ public final class RawMaterialTask {
         }
     }
 
-    private void handleCraftInventoryFull(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void handleCraftInventoryFull(GatherContext ctx, AutoMaterialGatherer tsm) {
         // 先关闭工作站，再交给原有满包整理。腾出空间后可按剩余缺口再次追溯。
         crafting.cancel(ctx.client);
         restoreRootTarget(ctx);
+        if (wholeOrderReserves != null) {
+            // 已执行一部分后改走逐项，不重复等待规划。仍有效的快照会先扣去整单所有计划取料，
+            // 宁可少取，也不能因尚未对账的操作重复使用库存额度。
+            try {
+                tsm.continueWithRemainder(optimized.remainderStock(ctx, true), "changed");
+            } catch (IllegalArgumentException invalid) {
+                tsm.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
+                return;
+            }
+        }
         reset();
         tsm.onInventoryFull();
     }
@@ -806,7 +824,7 @@ public final class RawMaterialTask {
                 int locked = Math.min(ctx.remainderStock.carriedFloor(item), ItemUtil.countPlainLoose(ctx.client.player, item));
                 need = RecipeAllocation.target(need, locked);
             }
-            if (loose < need && ctx.countHeld(item) >= need) {
+            if (loose < need && ctx.countCarried(item) >= need) {
                 return new BoxedIngredient(item, need);
             }
         }
@@ -990,6 +1008,7 @@ public final class RawMaterialTask {
         this.mineOrigin = ctx.client.player.blockPosition();
         this.mineAttemptTicks = 0;
         this.stage = Stage.MINING;
+        BaritoneOverrides.mining(true);
 
         // quantity 传 0（不限）：Baritone 数的是"掉落物是否匹配方块"，和我们真正要的物品不一定对得上
         // （例如挖石头掉的是圆石），达标与否由我们自己按物品数量判断。

@@ -12,6 +12,11 @@ import net.minecraft.world.phys.Vec3;
 public final class BlockInteraction {
     private BlockInteraction() {}
 
+    // 菜单包本身没有坐标。记录客户端实际发出的点击，等待开箱期间改点别处就放弃本次操作。
+    private static volatile BlockPos lastUse;
+    public static void recordUse(BlockPos target) { lastUse = target.immutable(); }
+    public static boolean lastUseWas(BlockPos target) { return target != null && target.equals(lastUse); }
+
     /** 对准方块中心；不修改上一帧角度，保留容器操作原有的视角插值。 */
     public static void lookAt(Player player, BlockPos target) {
         Vec3 eye = player.getEyePosition();
@@ -28,6 +33,7 @@ public final class BlockInteraction {
 
     /** 明确指定点击面，避免客户端准星命中相邻容器。 */
     public static void useNearestFace(Minecraft mc, BlockPos target) {
+        lastUse = null;
         Direction face = nearestFace(mc.player.getEyePosition(), target);
         mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit(target, face));
     }
