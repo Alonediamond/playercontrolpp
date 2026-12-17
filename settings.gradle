@@ -12,6 +12,12 @@ pluginManagement {
 			content { includeGroupAndSubgroups('com.github') }
 		}
 		mavenCentral()
+		// Loom 的 Kotlin 元数据依赖在 CI 偶尔查不到，仅为该模块提供 Central 镜像。
+		maven {
+			name = 'GoogleMavenCentralMirror'
+			url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+			content { includeModule('org.jetbrains.kotlin', 'kotlin-metadata-jvm') }
+		}
 		gradlePluginPortal()
 	}
 	resolutionStrategy {
