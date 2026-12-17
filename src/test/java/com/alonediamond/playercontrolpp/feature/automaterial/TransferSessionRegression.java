@@ -1,11 +1,12 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
-
 import com.alonediamond.playercontrolpp.inventory.TransferSession;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -105,7 +106,7 @@ final class TransferSessionRegression {
         return slots;
     }
 
-    private static int count(SimpleContainer container, net.minecraft.world.item.Item item) {
+    private static int count(SimpleContainer container, Item item) {
         int count = 0;
         for (int i = 0; i < container.getContainerSize(); i++) if (container.getItem(i).is(item)) count += container.getItem(i).getCount();
         return count;

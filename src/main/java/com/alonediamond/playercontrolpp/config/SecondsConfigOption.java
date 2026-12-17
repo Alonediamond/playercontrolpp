@@ -25,10 +25,6 @@ public final class SecondsConfigOption extends ConfigDouble {
         return option;
     }
 
-    public ConfigInteger tickConfig() {
-        return this.ticks;
-    }
-
     @Override
     public double getDoubleValue() {
         return TickDuration.seconds(this.ticks.getIntegerValue());

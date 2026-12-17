@@ -30,7 +30,7 @@ final class ShulkerRecovery {
     private static final int SPAWN_RADIUS = 3; // 只在挖掘位置附近认领，单位为格
     private static final int MAX_DISTANCE = 8; // 相对玩家和挖掘位置的最大追踪距离，单位为格
     private final BaritoneIntegration baritone = BaritoneIntegration.getInstance();
-    private final Set<UUID> existing = new HashSet<>();
+    private final DropClaim claim = new DropClaim();
     private final List<ItemStack> contents = new ArrayList<>();
     private ItemEntity tracked;
     private BlockPos lastSeen;
@@ -38,7 +38,6 @@ final class ShulkerRecovery {
     private boolean followed;
     private BlockPos goal;
     private int lastPathTick;
-    private boolean ambiguous;
     private boolean pathFailed;
 
     void prepare(Minecraft mc, BlockPos pos) {
@@ -48,7 +47,7 @@ final class ShulkerRecovery {
             if (!SlotTransfer.isPlayerSlot(mc, slot) && slot.hasItem()) contents.add(slot.getItem().copy());
         }
         for (ItemEntity entity : mc.level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(MAX_DISTANCE))) {
-            existing.add(entity.getUUID());
+            claim.existing.add(entity.getUUID());
         }
     }
 
@@ -72,30 +71,19 @@ final class ShulkerRecovery {
     }
 
     boolean accepts(ItemStack box, ItemStack identity) {
-        return !ambiguous && matches(box, identity, contents);
+        return !claim.ambiguous && matches(box, identity, contents);
     }
 
     BlockPos lastSeen() { return lastSeen; }
 
     void tick(Minecraft mc, BlockPos mined, ItemStack identity, int ticks) {
-        if (tracked == null && !ambiguous && ticks <= FIND_TICKS) {
-            for (ItemEntity drop : mc.level.getEntitiesOfClass(ItemEntity.class, new AABB(mined).inflate(SPAWN_RADIUS))) {
-                if (existing.contains(drop.getUUID()) || !matches(drop.getItem(), identity, contents)) continue;
-                if (tracked != null) {
-                    // 同时出现两个无法区分的实体，不凭距离猜测。
-                    tracked = null;
-                    ambiguous = true;
-                    break;
-                }
-                tracked = drop;
-            }
-        }
+        if (tracked == null && claim.searching(ticks)) findDrop(mc, mined, identity);
         if (tracked == null || !tracked.isAlive() || !accepts(tracked.getItem(), identity)) {
             stopWalking();
             return;
         }
         lastSeen = tracked.blockPosition().immutable();
-        if (ticks < WAIT_TICKS || pathFailed || !BaritoneSettings.FOLLOW_SHULKER_DROP.getBooleanValue()
+        if (pathFailed || !BaritoneSettings.FOLLOW_SHULKER_DROP.getBooleanValue()
                 || ScreenCompat.getScreen(mc) != null || mc.player.containerMenu != mc.player.inventoryMenu
                 || tracked.position().distanceToSqr(Vec3.atCenterOf(mined)) > MAX_DISTANCE * MAX_DISTANCE
                 || tracked.position().distanceToSqr(mc.player.position()) > MAX_DISTANCE * MAX_DISTANCE
@@ -103,13 +91,56 @@ final class ShulkerRecovery {
             stopWalking();
             return;
         }
-        if (ticks - lastPathTick < REPATH_TICKS || lastSeen.equals(goal)) return;
+        if (!shouldRepath(ticks, lastPathTick, goal, lastSeen)) return;
         lastPathTick = ticks;
         if (baritone.walkToRecoveryPosition(lastSeen)) {
             goal = lastSeen;
             followed = true;
         } else {
             pathFailed = true;
+        }
+    }
+
+    private void findDrop(Minecraft mc, BlockPos mined, ItemStack identity) {
+        AABB area = new AABB(mined).inflate(SPAWN_RADIUS);
+        for (ItemEntity drop : mc.level.getEntitiesOfClass(ItemEntity.class, area)) {
+            if (!matches(drop.getItem(), identity, contents)) continue;
+            if (claim.consider(drop.getUUID())) tracked = drop;
+            if (claim.ambiguous) {
+                tracked = null;
+                return;
+            }
+        }
+    }
+
+    static boolean shouldRepath(int ticks, int lastPathTick, BlockPos goal, BlockPos seen) {
+        return ticks >= WAIT_TICKS && ticks - lastPathTick >= REPATH_TICKS && !seen.equals(goal);
+    }
+
+    /** 旧实体不能认领。同一轮出现两个内容相同的新实体后，即使只剩一个也无法确认归属。 */
+    static final class DropClaim {
+        final Set<UUID> existing = new HashSet<>();
+        private UUID candidate;
+        private boolean ambiguous;
+
+        boolean searching(int ticks) {
+            return !ambiguous && candidate == null && ticks <= FIND_TICKS;
+        }
+
+        boolean consider(UUID id) {
+            if (ambiguous || existing.contains(id)) return false;
+            if (candidate != null && !candidate.equals(id)) {
+                ambiguous = true;
+                return false;
+            }
+            candidate = id;
+            return true;
+        }
+
+        void reset() {
+            candidate = null;
+            ambiguous = false;
+            existing.clear();
         }
     }
 
@@ -139,8 +170,8 @@ final class ShulkerRecovery {
         lastSeen = null;
         lastPathTick = 0;
         origin = null;
-        followed = ambiguous = pathFailed = false;
-        existing.clear();
+        followed = pathFailed = false;
+        claim.reset();
         contents.clear();
     }
 }

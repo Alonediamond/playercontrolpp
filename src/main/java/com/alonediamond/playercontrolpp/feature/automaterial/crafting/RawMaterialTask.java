@@ -12,6 +12,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatch
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Fetch;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Step;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialPlan.Frame;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSources;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.ShulkerBoxAccess;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
@@ -514,18 +515,7 @@ public final class RawMaterialTask {
         switch (optimized.advance(ctx)) {
             case PENDING -> { }
             case READY -> {
-                if (wholeOrderReserves != null && optimized.feasibleAtLimit()) {
-                    String key = optimized.partialDelivery() ? "whole_timed_partial" : "whole_timed_full";
-                    MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + key);
-                } else if (optimized.withinFivePercent()) {
-                    String key = optimized.partialDelivery() ? "whole_near_partial" : "whole_near_full";
-                    MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + key);
-                } else if (optimized.partialDelivery()) {
-                    MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + "partial_ready");
-                } else if (optimized.feasibleAtLimit() && !feasibleLimitShown) {
-                    feasibleLimitShown = true;
-                    MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + "feasible_limit", name(rootItem));
-                }
+                reportPlan(ctx);
                 optimizedSteps.addAll(optimized.steps());
                 stage = Stage.EXECUTE_PLAN;
             }
@@ -537,15 +527,37 @@ public final class RawMaterialTask {
         }
     }
 
+    private void reportPlan(GatherContext ctx) {
+        if (wholeOrderReserves != null && optimized.feasibleAtLimit()) {
+            String key = optimized.partialDelivery() ? "whole_timed_partial" : "whole_timed_full";
+            MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + key);
+        } else if (optimized.withinFivePercent()) {
+            String key = optimized.partialDelivery() ? "whole_near_partial" : "whole_near_full";
+            MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + key);
+        } else if (optimized.partialDelivery()) {
+            MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + "partial_ready");
+        } else if (optimized.feasibleAtLimit() && !feasibleLimitShown) {
+            feasibleLimitShown = true;
+            MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + "feasible_limit", name(rootItem));
+        }
+    }
+
     private void executePlan(GatherContext ctx, AutoMaterialGatherer tsm) {
-        if (optimizedSteps.isEmpty() && optimized.hasSegments() && optimized.isCurrent(ctx)) {
+        boolean noWorkLeft = optimizedSteps.isEmpty() && !optimized.hasSegments();
+        if ((wholeOrderReserves == null || noWorkLeft) && windowComplete(ctx, tsm)) return;
+        OptimizedCraftBatch.Progress refresh = optimized.refreshRecipes(ctx);
+        if (refresh == OptimizedCraftBatch.Progress.PENDING) return;
+        if (refresh == OptimizedCraftBatch.Progress.STALE) {
+            recoverOptimized(ctx, tsm, "changed");
+            return;
+        }
+        if (optimizedSteps.isEmpty() && optimized.hasSegments()) {
             List<Step> segment = optimized.nextSegment();
             if (segment == null) handleCraftInventoryFull(ctx, tsm);
             else optimizedSteps.addAll(segment);
             return;
         }
-        if ((wholeOrderReserves == null || optimizedSteps.isEmpty()) && windowComplete(ctx, tsm)) return;
-        if (!optimized.isCurrent(ctx) || optimizedSteps.isEmpty()) {
+        if (optimizedSteps.isEmpty()) {
             recoverOptimized(ctx, tsm, "changed");
             return;
         }

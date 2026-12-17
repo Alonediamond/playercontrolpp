@@ -12,9 +12,8 @@ import com.alonediamond.playercontrolpp.feature.SchematicSelectionContainerCache
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ContainerOpener;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ContainerSearcher;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ItemTransferExecutor;
-import com.alonediamond.playercontrolpp.feature.automaterial.container.MarkedStorageTrip;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.MarkedStorageTrip.Purpose;
-import com.alonediamond.playercontrolpp.feature.automaterial.crafting.KnownMiningSurvey;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.MarkedStorageTrip;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialTask;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RemainderStock;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialBatch;
@@ -23,6 +22,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualPrepar
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualRawMaterialPlan;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialListReader;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.KnownMiningSurvey;
 import com.alonediamond.playercontrolpp.feature.automaterial.navigation.BaritonePathingController;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.MixedBoxReturn;
@@ -32,9 +32,9 @@ import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
+import com.alonediamond.playercontrolpp.mixin.PlayercontrolppMixinPlugin;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
 
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -227,10 +227,9 @@ public final class AutoMaterialGatherer implements ClientFeature {
     }
 
     public static boolean areAllThreeModsPresent() {
-        FabricLoader loader = FabricLoader.getInstance();
-        return (loader.isModLoaded("zbaritone")||loader.isModLoaded("baritone-meteor")||loader.isModLoaded("baritone"))
-                && loader.isModLoaded("litematica")
-                && loader.isModLoaded("chesttracker");
+        return PlayercontrolppMixinPlugin.isBaritoneLoaded()
+                && PlayercontrolppMixinPlugin.isLitematicaLoaded()
+                && PlayercontrolppMixinPlugin.isChestTrackerLoaded();
     }
 
     private void analyze() {
@@ -390,7 +389,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
 
     /** 关闭容器后重新数一遍，然后决定推进还是换下一个位置。 */
     private void verifyTransfer() {
-
+        if (ctx.transferCooldown > 0) return;
         if (ctx.isTargetSatisfied()) {
             onCurrentTargetSatisfied();
             return;
@@ -432,57 +431,46 @@ public final class AutoMaterialGatherer implements ClientFeature {
         ctx.mixedBoxReturnClosing = false;
     }
 
-    /**
-     * @param reasonKey 解释这次 FAILED 的语言键。FAILED 是所有单项失败的汇合处——容器打不开、
-     *                  内容不匹配、搜索没结果——但早先它一律报「寻路卡住」，
-     *                  把用户引去排查毫不相干的 Baritone。
-     */
+    /** 单项失败只结束当次交互，整轮停止或完成时才一并撤掉追溯和临时寻路设置。 */
     public void setState(State newState, String reasonKey) {
         state = newState;
         switch (newState) {
-            case ANALYZING:
-                MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.analyzing");
-                break;
-            case SEARCHING:
-                MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.searching");
-                break;
-            case PATHING:
-                MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.pathing");
-                break;
-            case OPENING_CONTAINER:
-                MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.opening");
-                break;
-            case TRANSFERRING_ITEM:
-                MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.transferring");
-                break;
-            case VERIFYING:
-            case NEXT_ITEM:
-                break;
-            case COMPLETED:
-                long missing = ctx.requirements.entries().stream().filter(entry -> ctx.countHeld(entry.item) < entry.neededCount).count();
-                if (missing > 0) MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.incomplete", missing);
-                else MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.completed");
-                active = false;
-                stopEverythingAndTasks();
-                break;
-            case FAILED:
-                MessageUtil.sendActionBar(ctx.client,
-                        reasonKey != null ? reasonKey : DEFAULT_FAILURE_KEY);
-                stopEverything();
-                ctx.adjacentContainerTargets = null;
-                ctx.adjacentTryIndex = 0;
-                break;
-            case STOPPED:
-                if (manualRun && manualQueue.state() ==
-                        ManualMaterialQueue.State.RUNNING)
-                    manualQueue.failActiveBatch(reasonKey);
-                if (reasonKey != null) MessageUtil.sendActionBar(ctx.client, reasonKey);
-                active = false;
-                stopEverythingAndTasks();
-                break;
-            default:
-                break;
+            case ANALYZING -> MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.analyzing");
+            case SEARCHING -> MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.searching");
+            case PATHING -> MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.pathing");
+            case OPENING_CONTAINER -> MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.opening");
+            case TRANSFERRING_ITEM -> MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.transferring");
+            case COMPLETED -> finishRun();
+            case FAILED -> failCurrentTarget(reasonKey);
+            case STOPPED -> stopRun(reasonKey);
+            case IDLE, VERIFYING, NEXT_ITEM -> { }
         }
+    }
+
+    private void finishRun() {
+        long missing = ctx.requirements.entries().stream()
+                .filter(entry -> ctx.countHeld(entry.item) < entry.neededCount)
+                .count();
+        if (missing > 0) MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.incomplete", missing);
+        else MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.completed");
+        active = false;
+        stopEverythingAndTasks();
+    }
+
+    private void failCurrentTarget(String reasonKey) {
+        MessageUtil.sendActionBar(ctx.client, reasonKey != null ? reasonKey : DEFAULT_FAILURE_KEY);
+        stopEverything();
+        ctx.adjacentContainerTargets = null;
+        ctx.adjacentTryIndex = 0;
+    }
+
+    private void stopRun(String reasonKey) {
+        if (manualRun && manualQueue.state() == ManualMaterialQueue.State.RUNNING) {
+            manualQueue.failActiveBatch(reasonKey);
+        }
+        if (reasonKey != null) MessageUtil.sendActionBar(ctx.client, reasonKey);
+        active = false;
+        stopEverythingAndTasks();
     }
 
     /** 取消寻路、关掉所有容器、松开全部模拟按键。单项失败（FAILED）时用这个，不影响正在跑的追溯任务。 */
@@ -547,51 +535,23 @@ public final class AutoMaterialGatherer implements ClientFeature {
         if (tickMixedBoxReturn()) return;
 
         tickContainerCooldown();
+        advanceCollection();
+    }
 
+    private void advanceCollection() {
         switch (state) {
-            case IDLE:
-                if (active) {
-                    setState(State.ANALYZING);
-                }
-                break;
-
-            case ANALYZING:
-                analyze();
-                break;
-
-            case SEARCHING:
-                containerSearcher.search(ctx, this, containerOpener, pathingController);
-                break;
-
-            case PATHING:
-                pathingController.checkProgress(ctx, this, containerOpener);
-                break;
-
-            case TRANSFERRING_ITEM:
-                transferExecutor.transfer(ctx, this);
-                break;
-
-            case VERIFYING:
-                if (ctx.transferCooldown > 0) break;
-                verifyTransfer();
-                break;
-
-            case NEXT_ITEM:
-                nextItem();
-                break;
-
-            case OPENING_CONTAINER:
-                // 由上面的 transferCooldown 机制驱动。
-                break;
-
-            case FAILED:
-                // 寻路卡住 / 没开始，只是"这一项这次拿不到"：先给追溯任务一次机会，再决定跳过。
-                onCurrentTargetUnavailable();
-                break;
-
-            case STOPPED:
-            default:
-                break;
+            case IDLE -> {
+                if (active) setState(State.ANALYZING);
+            }
+            case ANALYZING -> analyze();
+            case SEARCHING -> containerSearcher.search(ctx, this, containerOpener, pathingController);
+            case PATHING -> pathingController.checkProgress(ctx, this, containerOpener);
+            case TRANSFERRING_ITEM -> transferExecutor.transfer(ctx, this);
+            case VERIFYING -> verifyTransfer();
+            case NEXT_ITEM -> nextItem();
+            case FAILED -> onCurrentTargetUnavailable();
+            // 开箱结果由本 tick 前面的冷却计时器检查。
+            case OPENING_CONTAINER, COMPLETED, STOPPED -> { }
         }
     }
 

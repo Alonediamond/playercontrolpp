@@ -175,12 +175,22 @@ public final class CraftingRecipes {
         }
 
         public boolean isCurrent(Minecraft mc) {
-            return this == indexedSolverRecipes && level == mc.level && mc.player != null
-                    && recipeBook == mc.player.getRecipeBook()
+            return this == indexedSolverRecipes && sameSource(mc)
+                    && collections == mc.player.getRecipeBook().getCollections();
+        }
+
+        public boolean sameSource(Minecraft mc) {
+            return level == mc.level && mc.player != null
                     //#if MC >= 12102
                     && stonecutting == mc.level.recipeAccess().stonecutterRecipes()
                     //#endif
-                    && collections == mc.player.getRecipeBook().getCollections();
+                    && recipeBook == mc.player.getRecipeBook();
+        }
+
+        public boolean unchangedIn(SolverSnapshot refreshed, String id) {
+            SolverEntry before = entries.get(id);
+            SolverEntry after = refreshed.entries.get(id);
+            return before != null && after != null && before.recipe().equals(after.recipe());
         }
 
         public boolean tick(Minecraft mc) {

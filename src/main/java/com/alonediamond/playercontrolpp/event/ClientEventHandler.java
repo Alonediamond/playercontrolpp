@@ -90,7 +90,7 @@ public class ClientEventHandler {
             }
 
             RouteFlowRuntime routes = RouteFlowRuntime.getInstance();
-            if (AutoForwardFeature.isEnabled() || routes.isForwardActive()) {
+            if (AutoForwardFeature.isEnabled() || routes.isActive()) {
                 SimulatedInput.hold(mc.options.keyUp, MOVEMENT_OWNER);
                 SimulatedInput.set(mc.options.keySprint, MOVEMENT_OWNER, routes.isSprintRequested());
             }

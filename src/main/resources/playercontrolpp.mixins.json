@@ -20,6 +20,7 @@
     "compat.baritone.ForcedBreakMixin",
     "compat.chesttracker.ChestTrackerIntegrationImpl",
     "compat.quickshulker.QuickShulkerIntegrationImpl",
+    "compat.ipn.ContinuousCraftingMixin",
     "compat.litematlist.LitematListIntegrationImpl",
     "compat.litematlist.RawMaterialScreenMixin"
   ],

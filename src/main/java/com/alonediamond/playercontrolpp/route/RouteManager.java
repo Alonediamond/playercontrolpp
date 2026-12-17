@@ -11,7 +11,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fi.dy.masa.malilib.event.InputEventHandler;
 import fi.dy.masa.malilib.hotkeys.IHotkey;
-import fi.dy.masa.malilib.hotkeys.IHotkeyCallback;
 import fi.dy.masa.malilib.hotkeys.IKeybind;
 import fi.dy.masa.malilib.hotkeys.KeyAction;
 import net.minecraft.client.Minecraft;
@@ -68,27 +67,16 @@ public class RouteManager {
         return Collections.unmodifiableList(routeHotkeys);
     }
 
-    /**
-     * 让 malilib 从所有已注册的 provider 重建按键映射。
-     *
-     * <p>{@code IKeybindManager} 没有移除单个按键的接口，所以被删掉的路径的热键早先会留在映射里：
-     * 按下旧键仍会触发一个已经不存在的路径的回调，还让那个 {@code Route} 对象一直活着。
-     * {@code updateUsedKeys()} 丢掉映射重新问一遍 provider，而 {@code KeybindProvider}
-     * 本来就是枚举当前路径列表的——所以这一行就是全部需要做的事。
-     */
-    public void refreshKeybinds() {
+    // 增删路径后由 provider 重建整份映射，一并移除失效回调。
+    private void refreshKeybinds() {
         InputEventHandler.getKeybindManager().updateUsedKeys();
     }
 
-    private void registerRouteCallback(RouteHotkey rh) {
-        rh.getKeybind().setCallback(new IHotkeyCallback() {
-            @Override
-            public boolean onKeyAction(KeyAction action, IKeybind key) {
-                if (action != KeyAction.PRESS) return false;
-                if (Minecraft.getInstance().player == null) return false;
-                RouteFlowRuntime.getInstance().toggleRoute(rh.getRoute());
-                return true;
-            }
+    private void registerRouteCallback(RouteHotkey hotkey) {
+        hotkey.getKeybind().setCallback((action, key) -> {
+            if (action != KeyAction.PRESS || Minecraft.getInstance().player == null) return false;
+            RouteFlowRuntime.getInstance().toggleRoute(hotkey.getRoute());
+            return true;
         });
     }
 

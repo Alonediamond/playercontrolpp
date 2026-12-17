@@ -1,10 +1,9 @@
 package com.alonediamond.playercontrolpp.config;
 
-import fi.dy.masa.malilib.config.IConfigOptionListEntry;
 import fi.dy.masa.malilib.util.StringUtils;
 
 /** 一键建造续料的容器位置来源。 */
-public enum RestockContainerSource implements IConfigOptionListEntry {
+public enum RestockContainerSource implements ConfigChoice {
     MARKED("marked", "playercontrolpp.config.baritone.restock_container_source.marked.display_name"),
     CHEST_TRACKER("chest_tracker", "playercontrolpp.config.baritone.restock_container_source.chest_tracker.display_name");
 
@@ -23,18 +22,5 @@ public enum RestockContainerSource implements IConfigOptionListEntry {
     public String getDisplayName() { return StringUtils.translate(translationKey); }
 
     @Override
-    public IConfigOptionListEntry cycle(boolean forward) {
-        int next = this.ordinal() + (forward ? 1 : -1);
-        if (next >= values().length) next = 0;
-        if (next < 0) next = values().length - 1;
-        return values()[next];
-    }
-
-    @Override
-    public IConfigOptionListEntry fromString(String value) {
-        for (RestockContainerSource source : values()) {
-            if (source.configKey.equals(value)) return source;
-        }
-        return MARKED;
-    }
+    public RestockContainerSource[] choices() { return values(); }
 }

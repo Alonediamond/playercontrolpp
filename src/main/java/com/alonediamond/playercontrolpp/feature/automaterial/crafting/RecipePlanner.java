@@ -5,8 +5,10 @@ import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.config.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
-import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.KnownMiningSurvey;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSources;
+import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;

@@ -1,6 +1,8 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.container;
 
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory.Use;
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
 import com.alonediamond.playercontrolpp.config.Configs.BaritoneSettings;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
@@ -26,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** 黑名单只限制取物，归还借盒和向明确标记的交付箱写入不受影响。 */
 public enum GatherMarks {
@@ -46,6 +49,7 @@ public enum GatherMarks {
 
     public ScopedBlockMarks marks() { return marks; }
     public String label() { return label; }
+    public Use use() { return this == BOX_SUPPLY ? Use.SOURCE : Use.NO_WITHDRAWAL; }
 
     /** 一次解析当前维度的标记，扫描仓库时不逐箱解析配置或生成世界 UUID。 */
     public Set<BlockPos> positions(WorldMarkScope current) {
@@ -97,6 +101,13 @@ public enum GatherMarks {
         return matches(mc.level, pos, blacklist(mc));
     }
 
+    /** 旧配置可能冲突，或两个单箱后来才合成双箱。取料标记始终让位于禁取和交付标记。 */
+    public static boolean blockedSource(Minecraft mc, BlockPos pos) {
+        WorldMarkScope current = WorldMarkScope.current(mc);
+        return matches(mc.level, pos, BLACKLIST.positions(current))
+                || matches(mc.level, pos, DELIVERY.positions(current));
+    }
+
     public static boolean excluded(GatherContext ctx, BlockPos pos) {
         Minecraft mc = ctx.client;
         return blocked(mc, pos) || matches(mc.level, pos, ctx.delivery.destinations())
@@ -121,6 +132,7 @@ public enum GatherMarks {
         if (removeMarked(mc.level, current, pos)) {
             MessageUtil.sendActionBar(mc, "playercontrolpp.message.marks.removed", name, pos.toShortString());
         } else if (availability(mc.level, pos) == Availability.VALID) {
+            if (MarkDirectory.rejectConflict(mc, current, use(), pos)) return;
             marks.add(current, pos);
             MessageUtil.sendActionBar(mc, "playercontrolpp.message.marks.added", name, pos.toShortString());
         } else {
@@ -139,14 +151,15 @@ public enum GatherMarks {
         return true;
     }
 
-    public static int addBlacklisted(WorldMarkScope scope, Collection<BlockPos> positions) {
+    static int addBlacklisted(WorldMarkScope scope, Level level, Collection<BlockPos> positions) {
         if (scope == null) return 0;
         List<Mark> result = new ArrayList<>(BLACKLIST.marks.entries(scope));
         Set<BlockPos> seen = new HashSet<>();
         for (Mark mark : result) seen.add(mark.pos());
         int before = result.size();
+        Predicate<BlockPos> conflict = MarkDirectory.conflicts(scope, level, Use.NO_WITHDRAWAL);
         for (BlockPos pos : positions) {
-            if (seen.add(pos)) result.add(new Mark(pos.immutable(), true));
+            if (seen.add(pos) && !conflict.test(pos)) result.add(new Mark(pos.immutable(), true));
         }
         if (result.size() > before) BLACKLIST.marks.replace(scope, result);
         return result.size() - before;
@@ -156,7 +169,7 @@ public enum GatherMarks {
         Minecraft mc = ctx.client;
         return positions(WorldMarkScope.current(mc)).contains(pos)
                 && availability(mc.level, pos) != Availability.INVALID
-                && (this != BOX_SUPPLY || !excluded(ctx, pos));
+                && (this != BOX_SUPPLY || !blockedSource(mc, pos) && !matches(mc.level, pos, ctx.delivery.destinations()));
     }
 
     public List<BlockPos> nearestFirst(GatherContext ctx) {

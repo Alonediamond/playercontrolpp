@@ -49,9 +49,6 @@ public class RouteExecutor {
 
     public Route getRoute() { return route; }
     public State getState() { return state; }
-    public int getCompletedSegments() { return completedSegments; }
-    public int getTotalSegments() { return totalSegments; }
-    public RouteNode getCurrentTarget() { return currentTarget; }
 
     public boolean isActive() {
         return state == State.MOVING || state == State.STUCK_JUMP;
@@ -59,7 +56,7 @@ public class RouteExecutor {
 
     public void start() {
         List<RouteNode> nodes = route.getNodes();
-        if (nodes.size() < 2) return;
+        if (nodes.size() < Route.MIN_NODES) return;
 
         Minecraft client = Minecraft.getInstance();
         LocalPlayer player = client.player;

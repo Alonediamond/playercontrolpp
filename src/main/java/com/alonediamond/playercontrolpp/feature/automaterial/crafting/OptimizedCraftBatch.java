@@ -112,7 +112,8 @@ final class OptimizedCraftBatch {
     private final int target;
     private final Set<BlockPos> excluded;
     private final BlockPos origin;
-    private final SolverSnapshot recipes;
+    private SolverSnapshot recipes;
+    private int refreshTicks;
     private final Deque<Output> graph = new ArrayDeque<>();
     private final Set<String> queued = new HashSet<>();
     private final Map<String, Item> items = new LinkedHashMap<>();
@@ -188,21 +189,52 @@ final class OptimizedCraftBatch {
     }
 
     boolean isCurrent(GatherContext ctx) {
-        return ctx.client.level == level && ctx.client.player == player
-                && !player.isCreative() && !player.isSpectator()
-                && ctx.requirements.revision() == requirementsRevision && (scan == null || scan.valid())
-                && marksRevision == ScopedBlockMarks.revision() && delivering == BaritoneSettings.AUTO_DELIVER.getBooleanValue()
-                && BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()
-                && BaritoneSettings.SOLVE_WHOLE_LIST.getBooleanValue() == wholeOrder
-                && selectedPolicy() == policy && preferKeeping.equals(Set.copyOf(BaritoneSettings.SOLVER_PREFER_KEEPING.getStrings()))
-                && (!wholeOrder || floorSettings.equals(BaritoneSettings.SOLVER_STOCK_FLOORS.getStrings())
-                && preferFinished == BaritoneSettings.SOLVER_PREFER_FINISHED.getBooleanValue())
-                && (wholeOrder || nodeLimit == BaritoneSettings.SOLVER_WINDOW_NODES.getIntegerValue()
-                && timeMillis == BaritoneSettings.SOLVER_WINDOW_MILLIS.getIntegerValue())
-                && BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue() == traceMode
-                && BaritoneSettings.CRAFT_STATION_SOURCE.getOptionListValue() == stationMode
-                && configuredDepth() == depth && (recipes == null || recipes.isCurrent(ctx.client))
+        return contextCurrent(ctx) && (recipes == null || recipes.isCurrent(ctx.client));
+    }
+
+    private boolean contextCurrent(GatherContext ctx) {
+        if (ctx.client.level != level || ctx.client.player != player || player.isCreative() || player.isSpectator()) {
+            return false;
+        }
+        return ctx.requirements.revision() == requirementsRevision
+                && (scan == null || scan.valid())
+                && marksRevision == ScopedBlockMarks.revision()
+                && delivering == BaritoneSettings.AUTO_DELIVER.getBooleanValue()
+                && settingsCurrent()
                 && (!wholeOrder || traceStops == null || traceStopsCurrent());
+    }
+
+    private boolean settingsCurrent() {
+        if (!BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()
+                || BaritoneSettings.SOLVE_WHOLE_LIST.getBooleanValue() != wholeOrder
+                || selectedPolicy() != policy || configuredDepth() != depth
+                || !preferKeeping.equals(Set.copyOf(BaritoneSettings.SOLVER_PREFER_KEEPING.getStrings()))
+                || BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue() != traceMode
+                || BaritoneSettings.CRAFT_STATION_SOURCE.getOptionListValue() != stationMode) return false;
+        if (wholeOrder) {
+            return floorSettings.equals(BaritoneSettings.SOLVER_STOCK_FLOORS.getStrings())
+                    && preferFinished == BaritoneSettings.SOLVER_PREFER_FINISHED.getBooleanValue();
+        }
+        return nodeLimit == BaritoneSettings.SOLVER_WINDOW_NODES.getIntegerValue()
+                && timeMillis == BaritoneSettings.SOLVER_WINDOW_MILLIS.getIntegerValue();
+    }
+
+    /** 首次制板会解锁其他配方并重建配方书。只在动作之间分帧复核，不能把刚制出的板当成新一轮期初库存。 */
+    Progress refreshRecipes(GatherContext ctx) {
+        if (!contextCurrent(ctx) || !recipes.sameSource(ctx.client)) return Progress.STALE;
+        if (recipes.isCurrent(ctx.client)) return Progress.READY;
+        if (++refreshTicks > CAPTURE_TICK_LIMIT) return Progress.STALE;
+        SolverSnapshot refreshed = CraftingRecipes.captureForSolver(ctx.client);
+        if (refreshed == null) return Progress.STALE;
+        if (!refreshed.tick(ctx.client)) return Progress.PENDING;
+        for (SupplyModel.Action action : acceptedPlan.actions()) {
+            if (action instanceof SupplyModel.Make make && !recipes.unchangedIn(refreshed, make.recipe().id())) {
+                return Progress.STALE;
+            }
+        }
+        recipes = refreshed;
+        refreshTicks = 0;
+        return Progress.READY;
     }
 
     List<Step> steps() { return steps; }

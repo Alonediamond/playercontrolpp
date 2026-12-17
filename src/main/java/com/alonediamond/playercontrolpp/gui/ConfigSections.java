@@ -4,6 +4,7 @@ import com.alonediamond.playercontrolpp.config.Configs.BaritoneSettings;
 import com.alonediamond.playercontrolpp.config.Configs.CacheNearbySettings;
 import com.alonediamond.playercontrolpp.config.Configs.Hotkeys;
 import com.alonediamond.playercontrolpp.config.Configs.Restocks;
+import com.alonediamond.playercontrolpp.config.Configs.Settings;
 import com.alonediamond.playercontrolpp.config.HighlightSettings;
 import com.alonediamond.playercontrolpp.gui.PlayerControlppConfigGui.ConfigGuiTab;
 import fi.dy.masa.malilib.config.IConfigBase;
@@ -27,6 +28,20 @@ final class ConfigSections {
         page.add(new Section("all", page.stream().flatMap(group -> group.options().stream()).toList()));
         return List.copyOf(page);
     }
+
+    static final List<IConfigBase> HOTKEYS = List.of(
+            Hotkeys.OPEN_CONFIG_GUI, Hotkeys.AUTO_FORWARD, Hotkeys.QUICK_TURN, Hotkeys.RECORDING_TOGGLE,
+            Hotkeys.AUTO_CACHE_NEARBY_CONTAINERS, Hotkeys.CACHE_SCHEMATIC_SELECTION_CONTAINERS,
+            Hotkeys.WATER_FILL_TOGGLE);
+
+    static final List<IConfigBase> SETTINGS = List.of(
+            Settings.TURN_ANGLE, Settings.CACHE_DELAY, Settings.WATER_FILL_SCAN_RADIUS,
+            Settings.WATER_FILL_OPERATION_DELAY, Settings.PLAYBACK_POSITION_CORRECTION,
+            CacheNearbySettings.CONTAINER_WHITELIST);
+
+    static final List<IConfigBase> RECORDING = List.of(
+            Settings.RECORD_MOVEMENT, Settings.RECORD_LOOK, Settings.RECORD_ATTACK, Settings.RECORD_USE,
+            Settings.RECORD_DROP, Settings.RECORD_HOTBAR, Settings.RECORD_CHAT);
 
     private static final List<Section> GATHER = page(
             section("common", Hotkeys.BARITONE_AUTO_GATHER, BaritoneSettings.MATERIAL_LIST_SOURCE,

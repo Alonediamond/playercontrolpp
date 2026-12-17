@@ -10,6 +10,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 
 import java.util.List;
+import java.util.UUID;
 
 public final class RecoveryRegression {
     private int checks;
@@ -17,6 +18,7 @@ public final class RecoveryRegression {
     public static int run() {
         RecoveryRegression test = new RecoveryRegression();
         test.checkContents();
+        test.checkClaimAndPathTiming();
         test.checkClicksAndStyle();
         return test.checks;
     }
@@ -34,6 +36,24 @@ public final class RecoveryRegression {
         box.set(DataComponents.CUSTOM_NAME, Component.literal("private"));
         check(!ShulkerRecovery.matches(box, shell, expected), "同色同内容但名字不同不能认领");
         check(ShulkerRecovery.matches(box, ShulkerRecovery.shell(box), expected), "保留相同命名的盒子身份");
+    }
+
+    private void checkClaimAndPathTiming() {
+        ShulkerRecovery.DropClaim claim = new ShulkerRecovery.DropClaim();
+        UUID old = new UUID(0, 1);
+        UUID first = new UUID(0, 2);
+        claim.existing.add(old);
+        check(claim.searching(30) && !claim.searching(31), "第 30 tick 仍可认领，之后停止查找");
+        check(!claim.consider(old) && claim.consider(first), "忽略开挖前已存在的掉落物");
+        check(!claim.consider(new UUID(0, 3)) && !claim.consider(first), "两个新匹配出现后不再猜测归属");
+        claim.reset();
+        check(claim.searching(1) && claim.consider(old), "新一轮重新记录现场");
+        BlockPos target = BlockPos.ZERO;
+        check(!ShulkerRecovery.shouldRepath(9, 0, null, target)
+                && ShulkerRecovery.shouldRepath(10, 0, null, target), "拾取等待满 10 tick 才跟随");
+        check(!ShulkerRecovery.shouldRepath(15, 10, target, target.east())
+                && ShulkerRecovery.shouldRepath(16, 10, target, target.east()), "重新寻路间隔至少 6 tick");
+        check(!ShulkerRecovery.shouldRepath(17, 10, target, target), "目标没动时不重复提交");
     }
 
     private void checkClicksAndStyle() {

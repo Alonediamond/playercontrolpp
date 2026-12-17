@@ -1,6 +1,7 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory.Use;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.ImportResult;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
 import net.minecraft.core.BlockPos;
@@ -14,7 +15,18 @@ final class ScopedBlockMarksRegression {
     static int run() {
         ScopedBlockMarksRegression regression = new ScopedBlockMarksRegression();
         regression.checkIsolationAndMigration();
+        regression.checkContainerRoles();
         return regression.checks;
+    }
+
+    private void checkContainerRoles() {
+        check(Use.SOURCE.conflictsWith(Use.NO_WITHDRAWAL), "禁取或交付箱不能新增取料用途");
+        check(Use.NO_WITHDRAWAL.conflictsWith(Use.SOURCE), "已标记取料的箱子不能新增禁取或交付用途");
+        check(!Use.SOURCE.conflictsWith(Use.SOURCE), "空盒箱可同时用于续料");
+        check(!Use.NO_WITHDRAWAL.conflictsWith(Use.NO_WITHDRAWAL), "黑名单箱可交付");
+        for (Use use : Use.values()) {
+            check(!Use.STATION.conflictsWith(use) && !use.conflictsWith(Use.STATION), "工作站单独校验方块类型");
+        }
     }
 
     private void checkIsolationAndMigration() {

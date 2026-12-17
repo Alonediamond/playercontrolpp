@@ -102,6 +102,7 @@ public final class SupplySolver {
     }
 
     private final Request request;
+    private final Set<String> variants;
     private final long started = System.nanoTime();
     private final long maxNanos;
     private final Map<String, Long> initial = new HashMap<>();
@@ -117,6 +118,7 @@ public final class SupplySolver {
 
     private SupplySolver(Request request, long maxNanos) {
         this.request = request;
+        this.variants = request.catalog().variantItems();
         this.maxNanos = maxNanos;
     }
 
@@ -290,7 +292,8 @@ public final class SupplySolver {
                 Map<String, StockEstimate> estimates = new HashMap<>();
                 order = order.thenComparing(item -> estimates.computeIfAbsent(item, key -> estimateChoice(parent, demand, key)));
             }
-            choices = choices.stream().sorted(order.thenComparing(item -> demand.hintFor(item) == null)).toList();
+            choices = choices.stream().sorted(order.thenComparingLong(item -> alreadyUsed(parent, item))
+                    .thenComparing(item -> demand.hintFor(item) == null)).toList();
         }
         if (blocked.size() < MAX_BLOCKED_EXAMPLES && choices.stream().takeWhile(item -> !timedOut())
                 .noneMatch(item -> potentiallyAvailable(parent, item, demand)) && !timedOut()) {
@@ -396,6 +399,10 @@ public final class SupplySolver {
         return child;
     }
 
+    private long alreadyUsed(Branch branch, String item) {
+        return initial.getOrDefault(item, 0L) - branch.available.getOrDefault(item, 0L);
+    }
+
     private Branch withdraw(Branch parent, int index) {
         Source source = request.stock().get(index);
         Branch branch = new Branch(parent);
@@ -408,7 +415,8 @@ public final class SupplySolver {
         long stockPressure = unitPressure(initial.get(source.item()));
         branch.score = new Score(branch.score.protectedUnits() + (request.preferKeeping().contains(source.item()) ? 1 : 0),
                 Math.addExact(branch.score.pressure(), stockPressure),
-                branch.score.operations() + (branch.visited.add(source.box()) ? source.visitCost() : 0));
+                branch.score.operations() + (branch.visited.add(source.box()) ? source.visitCost() : 0),
+                branch.score.repeatedPairs() + (variants.contains(source.item()) ? alreadyUsed(parent, source.item()) : 0));
         return branch;
     }
 
@@ -422,7 +430,7 @@ public final class SupplySolver {
         for (Slot slot : recipe.slots().reversed()) {
             if (!slot.choices().isEmpty()) branch.todo.push(new Demand(slot.choices(), ancestors, hint, null));
         }
-        branch.score = new Score(branch.score.protectedUnits(), branch.score.pressure(), branch.score.operations() + 1);
+        branch.score = branch.score.withOperations(branch.score.operations() + 1);
         return branch;
     }
 

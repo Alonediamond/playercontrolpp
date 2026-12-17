@@ -31,7 +31,7 @@ final class LayerBuildController {
     private List<SelectionBounds> bounds = List.of();
     private BlockGetter schematic;
     private BuildLayerMode mode;
-    private int y, minY, maxY, region, x, z, ticks;
+    private int y, region, x, z, ticks;
     private final LayerBuildRules.StableCompletion completion = new LayerBuildRules.StableCompletion();
     private final LongOpenHashSet visited = new LongOpenHashSet();
     private long scanHash;
@@ -69,8 +69,8 @@ final class LayerBuildController {
         schematic = litematica.getSchematicWorld();
         if (mode == BuildLayerMode.OFF || layer.isEmpty() || bounds.isEmpty() || schematic == null) return false;
         y = layer.getAsInt();
-        minY = bounds.stream().mapToInt(box -> box.min().getY()).min().orElse(y);
-        maxY = bounds.stream().mapToInt(box -> box.max().getY()).max().orElse(y);
+        int minY = bounds.stream().mapToInt(box -> box.min().getY()).min().orElse(y);
+        int maxY = bounds.stream().mapToInt(box -> box.max().getY()).max().orElse(y);
         if (y < minY || y > maxY) return false;
         final int initialY = y;
         if (bounds.stream().noneMatch(box -> initialY >= box.min().getY() && initialY <= box.max().getY())) {
@@ -143,6 +143,10 @@ final class LayerBuildController {
                 || litematica.getSingleLayerY().orElse(Integer.MIN_VALUE) != y
                 || litematica.getSchematicWorld() != schematic
                 || !bounds.equals(litematica.getPlacementRegionBounds(0))) return Result.CHANGED;
+        return scanLayer(mc);
+    }
+
+    private Result scanLayer(Minecraft mc) {
         int budget = SCAN_BUDGET;
         while (region < bounds.size() && budget-- > 0) {
             SelectionBounds box = bounds.get(region);
@@ -164,7 +168,11 @@ final class LayerBuildController {
             }
             advancePosition(box);
         }
-        if (region < bounds.size()) return Result.ACTIVE;
+        return region < bounds.size() ? Result.ACTIVE : finishScan();
+    }
+
+    private Result finishScan() {
+        // beginScan 会清空本轮判断，须先保留完整扫描得出的结论。
         boolean refreshRepair = supportRestored && !refreshedRepair;
         int deferredCount = skippedThisScan;
         boolean wasUnknown = unknown;
@@ -188,6 +196,10 @@ final class LayerBuildController {
             baritone.cancelPathing();
             return relaunch() ? Result.ADVANCED : Result.START_FAILED;
         }
+        return advanceLayer(deferredCount);
+    }
+
+    private Result advanceLayer(int deferredCount) {
         OptionalInt nextLayer = OptionalInt.empty();
         if (repairing == null) {
             if (deferredCount > 0) postponed.put(y, Map.copyOf(skipped));

@@ -1,6 +1,8 @@
 package com.alonediamond.playercontrolpp.gui;
 
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory.Category;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
@@ -14,6 +16,7 @@ import net.minecraft.core.BlockPos;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -25,21 +28,21 @@ final class ScopedBlockMarkEditor extends GuiStringListEdit {
     private final ScopedBlockMarks marks;
     private final WorldMarkScope scope;
     private final List<Mark> original;
-    private final boolean allowDisabled;
+    private final Category category;
     private final Predicate<BlockPos> verified;
 
-    ScopedBlockMarkEditor(PlayerControlppConfigGui config, WorldMarksGui parent, ScopedBlockMarks marks, WorldMarkScope scope,
-                          boolean allowDisabled, Predicate<BlockPos> verified) {
-        super(new ConfigStringList(marks.name(), ImmutableList.of()), config, null, parent);
+    ScopedBlockMarkEditor(PlayerControlppConfigGui config, WorldMarksGui parent, Category category,
+                          WorldMarkScope scope, Predicate<BlockPos> verified) {
+        super(new ConfigStringList(category.marks().name(), ImmutableList.of()), config, null, parent);
         this.openedIn = WorldMarkScope.current(Minecraft.getInstance());
         this.configScreen = parent;
-        this.marks = marks;
+        this.category = category;
+        this.marks = category.marks();
         this.scope = scope;
         this.original = marks.entries(scope);
-        this.allowDisabled = allowDisabled;
         this.verified = verified;
         getConfig().setStrings(original.stream().map(Mark::coordinates).toList());
-        String format = allowDisabled ? "container_format" : "station_format";
+        String format = category.togglable() ? "container_format" : "station_format";
         if (marks == GatherMarks.BLACKLIST.marks()) format = "blacklist_format";
         if (!scope.equals(openedIn)) format = "offline_format";
         this.title = StringUtils.translate("playercontrolpp.gui.marks." + format);
@@ -56,17 +59,23 @@ final class ScopedBlockMarkEditor extends GuiStringListEdit {
             configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.editor_stale");
             return;
         }
-        Predicate<BlockPos> existed = original.stream().map(Mark::pos).collect(Collectors.toSet())::contains;
+        Map<BlockPos, Boolean> prior = original.stream().collect(Collectors.toMap(Mark::pos, Mark::enabled));
+        boolean here = scope.equals(openedIn);
+        Predicate<BlockPos> conflict = MarkDirectory.conflicts(scope, here ? mc.level : null, category.use());
         List<Mark> replacements = new ArrayList<>();
         for (String row : rows) {
             if (row.isBlank()) continue;
-            Mark mark = ScopedBlockMarks.parseCoordinates(row, allowDisabled);
+            Mark mark = ScopedBlockMarks.parseCoordinates(row, category.togglable());
             if (mark == null) {
                 configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.bad_coordinates", row);
                 return;
             }
-            if (!existed.test(mark.pos()) && (!scope.equals(openedIn) || !verified.test(mark.pos()))) {
+            if (!prior.containsKey(mark.pos()) && (!here || !verified.test(mark.pos()))) {
                 configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.unverified_block", row);
+                return;
+            }
+            if (mark.enabled() && !prior.getOrDefault(mark.pos(), false) && conflict.test(mark.pos())) {
+                configScreen.addMessage(MessageType.ERROR, "playercontrolpp.message.marks.conflict", row);
                 return;
             }
             replacements.add(mark);

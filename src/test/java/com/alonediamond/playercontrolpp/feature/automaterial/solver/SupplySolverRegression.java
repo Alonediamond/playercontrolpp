@@ -73,6 +73,8 @@ public final class SupplySolverRegression {
 
     private int runChecks() {
         pistons();
+        sixPistonVariants();
+        balancedVariantsRespectCosts();
         pistonUnderNodeLimit();
         survivalPiston();
         twoFences();
@@ -259,6 +261,53 @@ public final class SupplySolverRegression {
             System.out.println("少操作：" + direct.shoppingList());
             System.out.println("原木不足：" + fallback.shoppingList());
             System.out.println("只备原料：" + raw.shoppingList());
+        }
+    }
+
+    private void sixPistonVariants() {
+        String birchLog = "minecraft:birch_log";
+        verifyPistonWood(stock(OAK, 192), stock(birchLog, 192), Map.of(birchLog, 5L));
+        verifyPistonWood(stock(OAK, 16), stock(BIRCH, 16), Map.of(OAK, 9L, BIRCH, 9L));
+        verifyPistonWood(stock(OAK, 64), stock(BIRCH, 64), Map.of(OAK, 9L, BIRCH, 9L));
+        verifyPistonWood(stock(OAK, 192), stock(birchLog, 80), Map.of(OAK, 2L, birchLog, 4L));
+    }
+
+    private void verifyPistonWood(Source first, Source second, Map<String, Long> expected) {
+        Catalog catalog = new Catalog(List.of(RecipeFixtures.read(PISTON), RecipeFixtures.read(OAK),
+                RecipeFixtures.read(BIRCH)));
+        List<Source> stock = List.of(first, second, stock(COBBLE, 24), stock(IRON, 6), stock(DUST, 6));
+        Request order = new Request(catalog, stock, List.of(goal(PISTON, 6)), Map.of(), Set.of(), Set.of(),
+                5, Policy.SAVE_STOCK, Mode.PREPARE);
+        Map<String, Long> ingredients = new HashMap<>(Map.of(COBBLE, 24L, IRON, 6L, DUST, 6L));
+        ingredients.putAll(expected);
+        Result timed = WholeOrderSolver.planForGathering(order, false, () -> false, null).result();
+        for (Result result : List.of(timed, WholeOrderSolver.solve(order), SupplySolver.solve(order, 120_000))) {
+            Plan plan = result.plan();
+            check(plan != null && plan.shoppingList().equals(ingredients),
+                    "6 活塞应消耗 " + expected + "，实际 " + (plan == null ? result.status() : plan.shoppingList()));
+            replay(order, plan);
+        }
+    }
+
+    private void balancedVariantsRespectCosts() {
+        Recipe recipe = simple("part", "part", 1, List.of(new Slot(List.of("a", "b", "c"))));
+        List<Source> stock = List.of(stock("a", 64), stock("b", 64), stock("c", 64));
+        Request equal = request(List.of(recipe), stock, List.of(goal("part", 8)), 1);
+        List<Delivery> candidates = new ArrayList<>();
+        Delivery limited = WholeOrderSolver.planForGathering(equal, false, () -> !candidates.isEmpty(), candidates::add);
+        for (Plan plan : List.of(limited.result().plan(), exact(equal), solved(equal))) {
+            Map<String, Long> amounts = plan.shoppingList();
+            check(amounts.size() == 3 && Collections.min(amounts.values()) == 2L && Collections.max(amounts.values()) == 3L,
+                    "三种等价原料尽量均分，首次限时候选也不耗尽首选项");
+        }
+
+        List<Source> separate = List.of(new Source("far", "a", 64, 8), new Source("near", "b", 64, 1));
+        Request fewerVisits = request(List.of(recipe), separate, equal.goals(), 1);
+        Request protectedStock = new Request(equal.catalog(), stock, equal.goals(), Map.of("c", 64), Set.of("a"),
+                Set.of(), 1, Policy.SAVE_STOCK, Mode.PREPARE);
+        for (Request order : List.of(fewerVisits, protectedStock)) {
+            check(exact(order).shoppingList().equals(Map.of("b", 8L)) && solved(order).shoppingList().equals(Map.of("b", 8L)),
+                    "开箱费用、软保护和硬下限优先于均分");
         }
     }
 

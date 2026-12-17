@@ -9,9 +9,9 @@ import com.alonediamond.playercontrolpp.feature.ContainerHighlightFeature;
 import com.alonediamond.playercontrolpp.feature.FeatureRegistry;
 import com.alonediamond.playercontrolpp.feature.SchematicSelectionContainerCacheFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
-import com.alonediamond.playercontrolpp.feature.automaterial.container.BlacklistSelection;
 import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
-import com.alonediamond.playercontrolpp.feature.automaterial.crafting.MiningSurveyFeature;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.BlacklistSelection;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSurveyFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
 import com.alonediamond.playercontrolpp.input.KeybindCallbacks;
 import com.alonediamond.playercontrolpp.input.KeybindProvider;
@@ -30,25 +30,30 @@ import fi.dy.masa.malilib.event.InitializationHandler;
 import fi.dy.masa.malilib.event.InputEventHandler;
 import fi.dy.masa.malilib.interfaces.IInitializationHandler;
 
-public class InitHandler implements IInitializationHandler {
+public final class InitHandler implements IInitializationHandler {
+
+    private static final InitHandler INSTANCE = new InitHandler();
+
+    private InitHandler() {}
+
+    public static void register() {
+        InitializationHandler.getInstance().registerInitializationHandler(INSTANCE);
+    }
 
     @Override
     public void registerModHandlers() {
+        // malilib 在所有模组注册完后统一读配置并重建按键映射。
         ConfigManager.getInstance().registerConfigHandler(Playercontrolpp.MOD_ID, new Configs());
+        RouteManager.getInstance().loadRoutes();
         InputEventHandler.getKeybindManager().registerKeybindProvider(new KeybindProvider());
         KeybindCallbacks.register();
+        RecordingManager.getInstance().loadRecordings();
         registerFeatures();
         ClientEventHandler.register();
+        checkIntegrations();
+    }
 
-        Configs.loadFromFile();
-        RouteManager.getInstance().loadRoutes();
-        // 路径已经存在了，让 malilib 收录它们的热键。
-        RouteManager.getInstance().refreshKeybinds();
-        RecordingManager.getInstance().loadRecordings();
-
-        // 可选联动的启用由 MixinPlugin 在类变换期决定（装了才注入直连实现，stub 默认关闭）。
-        // 这里只需自检：插件判定模组在场时，对应 stub 必然已被覆写成 isLoaded()=true；
-        // 若还是 false，说明 mixin 注入没生效，趁启动喊出来，而不是等功能静默失效。
+    private static void checkIntegrations() {
         checkCompatMixins("litematica",
                 PlayercontrolppMixinPlugin.isLitematicaLoaded(), LitematicaIntegration.getInstance().isLoaded());
         checkCompatMixins("baritone",
@@ -69,12 +74,7 @@ public class InitHandler implements IInitializationHandler {
         }
     }
 
-    /**
-     * 注册顺序就是 tick 顺序，也是世界切换的通知顺序。
-     *
-     * <p>路径与录制排在前面，因为它们产生的移动输入要由 {@code ClientEventHandler}
-     * 在所有功能 tick 完之后读取；自动化类功能排在后面。这也是注册表出现之前这些功能的调用顺序。
-     */
+    /** 注册顺序决定 tick 和世界切换的通知顺序，移动输入在全部功能执行后统一提交。 */
     private void registerFeatures() {
         FeatureRegistry.register(AutoForwardFeature.FEATURE);
         FeatureRegistry.register(RouteFlowRuntime.getInstance());
@@ -87,11 +87,7 @@ public class InitHandler implements IInitializationHandler {
         FeatureRegistry.register(SchematicSelectionContainerCacheFeature.FEATURE);
         FeatureRegistry.register(AutoWaterFillFeature.FEATURE);
         FeatureRegistry.register(AutoRestockFeature.getInstance());
-        // 高亮只是画描边 + 到期消失，不参与互斥判断（isActive 保持 false）。
+        // 高亮最后读取本 tick 的任务状态，不参与互斥判断。
         FeatureRegistry.register(ContainerHighlightFeature.getInstance());
-    }
-
-    public static void register() {
-        InitializationHandler.getInstance().registerInitializationHandler(new InitHandler());
     }
 }

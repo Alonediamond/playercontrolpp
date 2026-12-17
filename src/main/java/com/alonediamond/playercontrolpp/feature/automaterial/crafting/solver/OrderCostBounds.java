@@ -52,6 +52,10 @@ final class OrderCostBounds {
         return new Score(total.protectedUnits(), total.pressure(), addProduct(crafts, total.operations() / OPERATION_SCALE, 1));
     }
 
+    Score unitCost(int level, String item) {
+        return layers.get(level).getOrDefault(item, ZERO);
+    }
+
     private Score sum(Score total, Map<String, Long> items, int level) {
         Map<String, Score> prices = layers.get(level);
         for (Map.Entry<String, Long> entry : items.entrySet()) {

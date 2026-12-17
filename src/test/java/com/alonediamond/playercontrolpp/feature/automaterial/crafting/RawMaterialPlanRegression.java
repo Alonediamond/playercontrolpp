@@ -4,6 +4,7 @@ import com.alonediamond.playercontrolpp.integration.LitematListIntegration.RawNo
 import net.minecraft.world.item.Items;
 
 import java.util.List;
+import java.util.Map;
 
 /** 固定分批顺序、父帧推进时机与数量取整，防止重构改变采集计划。 */
 public final class RawMaterialPlanRegression {
@@ -39,10 +40,10 @@ public final class RawMaterialPlanRegression {
 
         plan.pushBatches(Items.STICKY_PISTON, root, 2, 2, null);
         RawMaterialPlan.Frame outer = plan.current();
-        outer.allocation = new RecipeAllocation(null, java.util.Map.of(Items.PISTON, 2, Items.SLIME_BALL, 2), 2, 0);
+        outer.allocation = new RecipeAllocation(null, Map.of(Items.PISTON, 2, Items.SLIME_BALL, 2), 2, 0);
         plan.pushBatches(Items.PISTON, root, 2, 66, outer);
         RawMaterialPlan.Frame inner = plan.current();
-        inner.allocation = new RecipeAllocation(null, java.util.Map.of(Items.OAK_PLANKS, 6, Items.COBBLESTONE, 8), 2, 0);
+        inner.allocation = new RecipeAllocation(null, Map.of(Items.OAK_PLANKS, 6, Items.COBBLESTONE, 8), 2, 0);
         check(RawMaterialPlan.reservedFor(inner, Items.SLIME_BALL, 5) == 7,
                 "合成活塞时同时保留外层粘性活塞已备的粘液球");
         check(RawMaterialPlan.reservedFor(inner, Items.PISTON, 64) == 64,

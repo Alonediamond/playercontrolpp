@@ -36,11 +36,8 @@ import java.util.Map;
 /**
  * {@link BaritoneIntegration} 的直连实现，由 MixinPlugin 在 Baritone 在场时注入。
  *
- * <p>Baritone 的 API 从 1.11.2（1.21.1）到 1.18.0（26.2）逐版本核对过，签名完全一致，
- * zbaritone / baritone-meteor 等 fork 也只改 ModID 不改 API，无需任何版本分支。
- *
- * <p>方法体捕获 {@link Throwable} 的理由见 {@code LitematicaIntegrationImpl}：fork 的
- * API 漂移会以 {@code Error} 形式出现，要与旧反射实现一样静默降级。
+ * <p>插件同时识别 zbaritone 和 baritone-meteor。不同分支的 API 漂移可能触发链接错误，
+ * 因此在联动边界捕获 {@link Throwable} 并降级。
  */
 @Mixin(BaritoneIntegration.class)
 public abstract class BaritoneIntegrationImpl {

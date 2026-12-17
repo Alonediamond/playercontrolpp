@@ -1,41 +1,56 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
-import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActionsRegression;
-import com.alonediamond.playercontrolpp.feature.automaterial.container.StorageRegression;
-import com.alonediamond.playercontrolpp.feature.automaterial.shulker.RecoveryRegression;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.data.registries.VanillaRegistries;
-import com.alonediamond.playercontrolpp.config.SecondsConfigOptionRegression;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipesRegression;
-import com.alonediamond.playercontrolpp.gui.ConfigSearchRegression;
-import com.alonediamond.playercontrolpp.inventory.shulker.ShulkerStorageCapacityRegression;
-import com.alonediamond.playercontrolpp.feature.automaterial.crafting.MiningSnapshotSearchRegression;
-import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
+import com.alonediamond.playercontrolpp.config.ConfigRegistrationRegression;
+import com.alonediamond.playercontrolpp.config.SecondsConfigOptionRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ContainerMaterialCollector;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.StorageRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActionsRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialPlanRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RecipeAllocationRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.StonecutterBatchRegression;
-import com.alonediamond.playercontrolpp.feature.automaterial.solver.SupplySolverRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialQueueRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualRawMaterialPlanRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSnapshotSearchRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.LayerBuildControllerRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.shulker.RecoveryRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.solver.SupplySolverRegression;
+import com.alonediamond.playercontrolpp.gui.ConfigSearchRegression;
+import com.alonediamond.playercontrolpp.inventory.shulker.ShulkerStorageCapacityRegression;
 
 import net.minecraft.SharedConstants;
-import net.minecraft.server.Bootstrap;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.item.*;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
+
 import java.io.IOException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /** 使用真实物品组件验证取物规则，不需要启动游戏窗口或服务器。 */
 public final class MaterialCollectorRegression {
     private static int checks;
+
     public static void main(String[] args) throws IOException {
+        bootstrapItems();
+        checkRemainderSlots();
+        checkBoxSelection();
+        runFeatureRegressions();
+        System.out.println("Material collector regression: " + checks + " checks passed");
+    }
+
+    private static void bootstrapItems() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         //#if MC >= 260000
@@ -46,7 +61,9 @@ public final class MaterialCollectorRegression {
         //#endif
         BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries).forEach(p -> p.apply());
         //#endif
-        checkRemainderSlots();
+    }
+
+    private static void checkBoxSelection() {
         Item stone = Items.STONE;
         ItemStack full = box(stone, 27, 64);
         check(ContainerMaterialCollector.isFullBox(full, stone), "满盒石头");
@@ -80,6 +97,9 @@ public final class MaterialCollectorRegression {
         check(result.slot() == dirtBox, "同一容器其他缺失材料也按满盒优先");
         check(ContainerMaterialCollector.select(needs, item -> 0, List.of(loose), s -> false, 864, true) == null, "不可操作槽位被排除");
         checkBoundLooseSelection(stone, loose, fullSlot, dirtBox);
+    }
+
+    private static void runFeatureRegressions() throws IOException {
         checks += TransferSessionRegression.run();
         checks += SharedAutomationRegression.run();
         checks += ScopedBlockMarksRegression.run();
@@ -95,12 +115,12 @@ public final class MaterialCollectorRegression {
         checks += CraftingRecipesRegression.run();
         checks += LayerBuildControllerRegression.run();
         checks += SecondsConfigOptionRegression.run();
+        checks += ConfigRegistrationRegression.run();
         checks += ConfigSearchRegression.run();
         checks += ShulkerStorageCapacityRegression.run();
         checks += MiningSnapshotSearchRegression.run();
         checks += ManualRawMaterialPlanRegression.run();
         checks += CraftingRecipesRegression.runVanillaPistons();
-        System.out.println("Material collector regression: " + checks + " checks passed");
     }
 
     private static void checkBoundLooseSelection(Item stone, Slot loose, Slot fullBox, Slot dirtBox) {
@@ -123,9 +143,13 @@ public final class MaterialCollectorRegression {
         check(result != null && result.slot() == dirt && result.amount() == 2 && !result.unpack(),
                 "同一箱补完石头后继续按额度拿泥土，不顺取其他物品或泥土盒");
     }
-    private static ContainerMaterialCollector.Selection select(Item item, int total, int held, List<Slot> slots, int threshold, boolean mixed) {
-        return ContainerMaterialCollector.select(List.of(new MaterialItemEntry(item, total, item.getDefaultMaxStackSize())), i -> held, slots, s -> true, threshold, mixed);
+
+    private static ContainerMaterialCollector.Selection select(Item item, int total, int held,
+                                                               List<Slot> slots, int threshold, boolean mixed) {
+        MaterialItemEntry target = new MaterialItemEntry(item, total, item.getDefaultMaxStackSize());
+        return ContainerMaterialCollector.select(List.of(target), ignored -> held, slots, slot -> true, threshold, mixed);
     }
+
     private static void checkRemainderSlots() {
         Slot oak = slot(new ItemStack(Items.OAK_PLANKS, 64));
         Slot birch = slot(new ItemStack(Items.BIRCH_PLANKS, 64));
@@ -139,6 +163,7 @@ public final class MaterialCollectorRegression {
     }
 
     private static Slot slot(ItemStack stack) { return new Slot(new SimpleContainer(stack), 0, 0, 0); }
+
     private static ItemStack box(Item item, int slots, int count) {
         ItemStack box = new ItemStack(Items.SHULKER_BOX);
         List<ItemStack> contents = new ArrayList<>();
@@ -146,6 +171,7 @@ public final class MaterialCollectorRegression {
         box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(contents));
         return box;
     }
+
     private static void check(boolean ok, String scenario) {
         if (!ok) throw new AssertionError(scenario);
         checks++;

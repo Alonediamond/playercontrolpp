@@ -49,6 +49,7 @@ public class PlayercontrolppMixinPlugin implements IMixinConfigPlugin {
     private static boolean chestTrackerLoaded;
     private static boolean quickShulkerLoaded;
     private static boolean litematListLoaded;
+    private static boolean inventoryProfilesLoaded;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -58,6 +59,7 @@ public class PlayercontrolppMixinPlugin implements IMixinConfigPlugin {
         chestTrackerLoaded = isLoaded("chesttracker");
         quickShulkerLoaded = isLoaded("quickshulker");
         litematListLoaded = isLoaded("litematlist");
+        inventoryProfilesLoaded = isLoaded("inventoryprofilesnext");
     }
 
     private static boolean isLoaded(String modId) {
@@ -77,6 +79,7 @@ public class PlayercontrolppMixinPlugin implements IMixinConfigPlugin {
         if (name.contains(".compat.chesttracker.")) return chestTrackerLoaded;
         if (name.contains(".compat.quickshulker.")) return quickShulkerLoaded;
         if (name.contains(".compat.litematlist.")) return litematListLoaded;
+        if (name.contains(".compat.ipn.")) return inventoryProfilesLoaded;
         // 模组自身的 mixin（MixinLocalPlayer 等）不受联动开关控制。
         return true;
     }

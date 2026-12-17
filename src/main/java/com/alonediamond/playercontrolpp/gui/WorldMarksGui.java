@@ -14,10 +14,12 @@ import fi.dy.masa.malilib.gui.Message.MessageType;
 import fi.dy.masa.malilib.gui.button.ButtonGeneric;
 import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Predicate;
 
 /** 交给 malilib 分发鼠标和键盘事件，兼容 GLFW、事件对象与 SDL 三种入口。 */
 final class WorldMarksGui extends GuiBase {
@@ -95,15 +97,21 @@ final class WorldMarksGui extends GuiBase {
         int column = (width - 24) / 2;
         ContainerHighlightFeature highlights = ContainerHighlightFeature.getInstance();
         int row = 42;
-        int toggleWidth = Math.min(column, Math.max(96, getStringWidth(text("hide_all")) + 12));
+        int available = width - 41;
+        int toggleWidth = Math.min(available / 3, Math.max(getStringWidth(text("hide_all")),
+                getStringWidth(text("show_all"))) + 16);
+        int addWidth = Math.min(available / 3, getStringWidth(text("add_target")) + 16);
+        int toggleX = width - MARGIN - toggleWidth;
+        int addX = toggleX - 4 - addWidth;
         for (Category category : MarkDirectory.CATEGORIES) {
             int size = category.marks().entries(selected).size();
             String name = text(category.label());
             boolean showing = here && highlights.isPreviewing(category);
             addLabel(MARGIN, row + 6, 12, 12, 0xFF000000 | category.color().getIntegerValue(), "■");
-            button(MARGIN + 13, row, width - 37 - toggleWidth, name + "  (" + size + ")",
+            button(MARGIN + 13, row, available - toggleWidth - addWidth, name + "  (" + size + ")",
                     () -> edit(category)).setEnabled(here || size > 0);
-            ButtonGeneric toggle = button(width - MARGIN - toggleWidth, row, toggleWidth,
+            button(addX, row, addWidth, text("add_target"), () -> addTarget(category)).setEnabled(here);
+            ButtonGeneric toggle = button(toggleX, row, toggleWidth,
                     text(showing ? "hide_all" : "show_all"), () -> {
                         if (!selected.equals(WorldMarkScope.current(Minecraft.getInstance()))) return;
                         highlights.togglePreview(category);
@@ -127,10 +135,20 @@ final class WorldMarksGui extends GuiBase {
         button(18 + 2 * third, bottom, third, text("back"), this::back);
     }
 
+    private void addTarget(Category category) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!selected.equals(WorldMarkScope.current(mc))) {
+            addMessage(MessageType.ERROR, "playercontrolpp.message.marks.editor_stale");
+            return;
+        }
+        ScreenCompat.setScreen(mc, null);
+        MarkDirectory.addTarget(mc, selected, category);
+    }
+
     private void edit(Category category) {
         Minecraft mc = Minecraft.getInstance();
-        ScreenCompat.setScreen(mc, new ScopedBlockMarkEditor(config, this, category.marks(), selected,
-                category.togglable(), pos -> category.marks() == GatherMarks.BLACKLIST.marks()
+        ScreenCompat.setScreen(mc, new ScopedBlockMarkEditor(config, this, category, selected,
+                pos -> category.marks() == GatherMarks.BLACKLIST.marks()
                         ? mc.level.isInWorldBounds(pos) : category.check().apply(mc.level, pos) == Availability.VALID));
     }
 
@@ -139,7 +157,9 @@ final class WorldMarksGui extends GuiBase {
         if (!selected.equals(WorldMarkScope.current(mc))) return;
         int imported = 0;
         for (Category category : MarkDirectory.CATEGORIES) {
-            imported += category.marks().importLegacy(selected, pos -> category.check().apply(mc.level, pos) == Availability.VALID);
+            Predicate<BlockPos> conflict = MarkDirectory.conflicts(selected, mc.level, category.use());
+            imported += category.marks().importLegacy(selected,
+                    pos -> category.check().apply(mc.level, pos) == Availability.VALID && !conflict.test(pos));
         }
         addMessage(MessageType.INFO, "playercontrolpp.message.marks.imported", imported);
         initGui();

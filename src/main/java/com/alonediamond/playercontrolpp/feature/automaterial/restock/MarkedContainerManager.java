@@ -2,6 +2,8 @@ package com.alonediamond.playercontrolpp.feature.automaterial.restock;
 
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
 import com.alonediamond.playercontrolpp.config.Configs;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
+import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory.Use;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
@@ -43,6 +45,8 @@ public final class MarkedContainerManager {
         BlockPos pos = hit.getBlockPos();
 
         if (mc.player.isShiftKeyDown()) {
+            if (marks.entries(scope).contains(new Mark(pos, false))
+                    && MarkDirectory.rejectConflict(mc, scope, Use.SOURCE, pos)) return;
             Boolean enabled = marks.toggleEnabled(scope, pos);
             if (enabled != null) {
                 MessageUtil.sendActionBar(mc, enabled
@@ -62,6 +66,7 @@ public final class MarkedContainerManager {
             MessageUtil.sendActionBar(mc, "playercontrolpp.message.restock.mark_wrong_block");
             return;
         }
+        if (MarkDirectory.rejectConflict(mc, scope, Use.SOURCE, pos)) return;
         marks.add(scope, pos);
         MessageUtil.sendActionBar(mc, "playercontrolpp.message.restock.container_marked",
                 pos.getX(), pos.getY(), pos.getZ());
@@ -79,7 +84,7 @@ public final class MarkedContainerManager {
         int tooFar = 0;
         int invalid = 0;
         for (Mark mark : marks.entries(scope)) {
-            if (!mark.enabled() || GatherMarks.blocked(mc, mark.pos())) {
+            if (!mark.enabled() || GatherMarks.blockedSource(mc, mark.pos())) {
                 disabled++;
             } else if (mark.pos().distSqr(origin) > maxDistanceSq) {
                 tooFar++;

@@ -40,6 +40,16 @@ public final class SupplyModel {
                 if (!ids.add(recipe.id)) throw new IllegalArgumentException("重复配方: " + recipe.id);
             }
         }
+
+        Set<String> variantItems() {
+            Set<String> variants = new HashSet<>();
+            for (Recipe recipe : recipes) {
+                for (Slot slot : recipe.slots()) {
+                    if (slot.choices.size() > 1) variants.addAll(slot.choices);
+                }
+            }
+            return Set.copyOf(variants);
+        }
     }
 
     public record Source(String box, String item, int count, int visitCost) {
@@ -106,7 +116,23 @@ public final class SupplyModel {
         }
     }
 
-    public record Score(long protectedUnits, long pressure, long operations) {
+    public record Score(long protectedUnits, long pressure, long operations, long repeatedPairs) {
+        public Score(long protectedUnits, long pressure, long operations) {
+            this(protectedUnits, pressure, operations, 0);
+        }
+
+        Score withOperations(long cost) {
+            return new Score(protectedUnits, pressure, cost, repeatedPairs);
+        }
+
+        // 已用某一变种 n 件时，再取一件新增 n 对。合计 n(n-1)/2 对，和相同时均分最小。
+        static long countPairs(long units) {
+            // 2^32 是对数仍能放入 long 的最大件数。除以二后再乘，避免中间值溢出。
+            if (units > (1L << 32)) return Long.MAX_VALUE;
+            if (units % 2 == 0) return (units / 2) * (units - 1);
+            return units * ((units - 1) / 2);
+        }
+
         /** 比较整单而非某个格位。省库存依次比较软保护用量、库存消耗比例、操作成本；少操作则把操作成本放在首位。 */
         int compare(Score other, Policy policy) {
             if (policy == Policy.FEWEST_OPERATIONS) {
@@ -115,7 +141,8 @@ public final class SupplyModel {
             }
             int order = Long.compare(protectedUnits, other.protectedUnits);
             if (order == 0) order = Long.compare(pressure, other.pressure);
-            return order != 0 ? order : Long.compare(operations, other.operations);
+            if (order == 0) order = Long.compare(operations, other.operations);
+            return order != 0 ? order : Long.compare(repeatedPairs, other.repeatedPairs);
         }
     }
 

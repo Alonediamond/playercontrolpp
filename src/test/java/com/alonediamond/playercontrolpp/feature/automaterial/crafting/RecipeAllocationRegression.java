@@ -5,6 +5,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import java.util.Arrays;
 import java.util.List;
 
 /** 用真实物品验证配方格分配与目标总量口径，不需要游戏窗口。 */
@@ -90,11 +91,11 @@ public final class RecipeAllocationRegression {
 
     @SafeVarargs
     private static CraftingRecipes.Plan plan(int outputCount, List<ItemStack>... slots) {
-        return new CraftingRecipes.Plan(null, java.util.Arrays.asList(slots), 3, outputCount);
+        return new CraftingRecipes.Plan(null, Arrays.asList(slots), 3, outputCount);
     }
 
     private static List<ItemStack> slot(Item... options) {
-        return java.util.Arrays.stream(options).map(ItemStack::new).toList();
+        return Arrays.stream(options).map(ItemStack::new).toList();
     }
 
     private static void check(boolean ok, String scenario) {

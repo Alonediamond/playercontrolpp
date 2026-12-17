@@ -203,7 +203,7 @@ public class AutoRestockFeature implements ClientFeature {
         }
 
         boolean visiting = state == State.PATHING || state == State.OPENING || state == State.TRANSFERRING;
-        if (visiting && GatherMarks.blocked(mc, currentContainerTarget)) {
+        if (visiting && blocked(mc, currentContainerTarget)) {
             baritone.cancelPathing();
             nextContainer(mc);
             return;
@@ -542,9 +542,13 @@ public class AutoRestockFeature implements ClientFeature {
         navigateToCurrentContainer(mc);
     }
 
+    private boolean blocked(Minecraft mc, BlockPos target) {
+        return markedContainerTrip ? GatherMarks.blockedSource(mc, target) : GatherMarks.blocked(mc, target);
+    }
+
     private void navigateToCurrentContainer(Minecraft mc) {
         while (containerIndex < containerQueue.size()
-                && (GatherMarks.blocked(mc, containerQueue.get(containerIndex)) || markedContainerTrip
+                && (blocked(mc, containerQueue.get(containerIndex)) || markedContainerTrip
                 && containerManager.availability(mc.level, containerQueue.get(containerIndex)) == Availability.INVALID)) {
             containerIndex++;
         }

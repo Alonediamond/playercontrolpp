@@ -70,7 +70,7 @@ public final class BlacklistSelection implements ClientFeature {
             return;
         }
         if (!current.scope.equals(WorldMarkScope.current(mc))) return;
-        int added = GatherMarks.addBlacklisted(current.scope, current.positions);
+        int added = GatherMarks.addBlacklisted(current.scope, current.level, current.positions);
         MessageUtil.sendActionBar(mc, MESSAGE + (current.unloaded ? "selection_partial" : "selection_done"), added);
     }
 

@@ -23,7 +23,6 @@ import java.util.Set;
 
 /**
  * {@link LitematListIntegration} 的直连实现，由 MixinPlugin 在 LitematList 在场时注入。
- * 1.21.10（1.6.9）与 26.1.2（1.6.2）两个版本的 API 完全一致，无需版本分支。
  */
 @Mixin(LitematListIntegration.class)
 public abstract class LitematListIntegrationImpl {
@@ -69,9 +68,8 @@ public abstract class LitematListIntegrationImpl {
     /**
      * 读某个物品的原材料配方树。
      *
-     * <p>{@code RawMaterialTreeAnalyzer} 不在 LitematList 的 api 包里，但它是 public 且
-     * 1.6.9 → 1.7.2 全版本签名一致；它内部读 {@code RawMaterialConfig} 的溯源白名单与
-     * 配方优先级，所以玩家在 LitematList 里做的配置天然生效。
+     * <p>分析器读取 {@code RawMaterialConfig} 的追溯白名单和配方优先级。
+     * 只转换树节点，避免依赖不同版本的平铺原料条目。
      */
     @Overwrite(remap = false)
     public RawNode getRawMaterialTree(Item item, int count, int maxDepth) {

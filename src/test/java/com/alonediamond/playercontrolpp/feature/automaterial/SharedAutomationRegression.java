@@ -1,26 +1,27 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
-import net.minecraft.world.item.Item;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialRequirements;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.RestockMaterials;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
 import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
 import com.alonediamond.playercontrolpp.interaction.ContainerOpenWait;
+import com.alonediamond.playercontrolpp.interaction.WorkstationClick;
 import com.alonediamond.playercontrolpp.inventory.InventoryCounts;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.Set;
 
 /** 验证公共组件提取前后的数量口径、开箱等待边界与点击面选择。 */
@@ -33,8 +34,25 @@ final class SharedAutomationRegression {
         inventoryExcludesBorrowedContents();
         restockBalancesLooseMaterials();
         containerWaitKeepsTickBoundaries();
+        automatedResultClickIsScoped();
         interactionGeometry();
         return checks;
+    }
+
+    private static void automatedResultClickIsScoped() {
+        check(!WorkstationClick.isAutomated(), "手动合成保留连续补料");
+        WorkstationClick.takeResult(() -> {
+            check(WorkstationClick.isAutomated(), "自动取产物期间跳过补料");
+            WorkstationClick.takeResult(() -> check(WorkstationClick.isAutomated(), "嵌套点击仍受保护"));
+            check(WorkstationClick.isAutomated(), "内层结束不能提前恢复");
+        });
+        check(!WorkstationClick.isAutomated(), "点击结束立即恢复");
+        try {
+            WorkstationClick.takeResult(() -> { throw new IllegalStateException("click rejected"); });
+            throw new AssertionError("点击异常应交给调用者");
+        } catch (IllegalStateException expected) {
+            check(!WorkstationClick.isAutomated(), "点击失败后也恢复手动补料");
+        }
     }
 
     private static void requirementsKeepReservations() {

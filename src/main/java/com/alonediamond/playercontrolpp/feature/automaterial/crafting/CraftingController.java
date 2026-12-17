@@ -13,6 +13,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.crafting.Workstatio
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
 import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
+import com.alonediamond.playercontrolpp.interaction.WorkstationClick;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
 import com.alonediamond.playercontrolpp.util.PlayerUtil;
 
@@ -716,7 +717,7 @@ final class CraftingController {
                 finish(Result.INVENTORY_FULL);
                 return;
             }
-            SlotActionCompat.quickMove(mc, menu.containerId, resultIndex);
+            takeResult(mc, menu, resultIndex);
             this.cooldown = RESULT_TAKE_COOLDOWN;
             return;
         }
@@ -776,8 +777,12 @@ final class CraftingController {
         // 原版快移会反复制作，由已核对的输入格数量限制次数。等待整批对账期间不重发。
         this.exactTakeSent = true;
         this.placeTicks = 0;
-        SlotActionCompat.quickMove(mc, menu.containerId, resultSlot);
+        takeResult(mc, menu, resultSlot);
         this.cooldown = RESULT_TAKE_COOLDOWN;
+    }
+
+    private static void takeResult(Minecraft mc, AbstractContainerMenu menu, int slot) {
+        WorkstationClick.takeResult(() -> SlotActionCompat.quickMove(mc, menu.containerId, slot));
     }
 
     private boolean exactResultReceived(AbstractContainerMenu menu) {

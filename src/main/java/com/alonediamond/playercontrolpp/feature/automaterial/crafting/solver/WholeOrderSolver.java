@@ -38,12 +38,14 @@ import java.util.function.Consumer;
 public final class WholeOrderSolver {
     // 记忆表满时继续搜索；这个值只影响重复工作量，不影响可交付的计划或最优性。
     private static final int MEMO_ENTRIES = 32_768;
+    // 每层试算的节点上限。包含可替换格时，正式搜索也先比较这么多节点再考虑 5% 提前结束。
     private static final int SHALLOW_PROBE_NODES = 2048;
     private record Stage(int level, Map<String, Long> due, Map<String, Long> earlier, int recipeIndex) {}
     private record History(List<? extends Action> actions, History later) {}
     private record Path(long crafts, History history) {}
     private record BoxBound(long largest, int cheapest, boolean exclusive) {}
     private final Request request;
+    private final Set<String> variants;
     private final BooleanSupplier expired;
     private final Consumer<Delivery> publish;
     private final Map<String, Long> wanted;
@@ -64,6 +66,7 @@ public final class WholeOrderSolver {
 
     private WholeOrderSolver(Request request, BooleanSupplier expired, Consumer<Delivery> publish) {
         this.request = request;
+        this.variants = request.catalog().variantItems();
         this.expired = expired;
         this.publish = publish;
         this.wanted = goals();
@@ -115,7 +118,8 @@ public final class WholeOrderSolver {
     private void seedCrafts(boolean preferFinished) {
         for (int level = 1; level <= Math.min(request.depth(), 2) && !cancelled(); level++) {
             Map<String, Long> subset = clipped(wanted, level);
-            if (subset.isEmpty() || incumbent != null && incumbent.units().equals(wanted)) continue;
+            if (subset.isEmpty()) continue;
+            if (incumbent != null && incumbent.units().equals(wanted) && variants.isEmpty()) break;
             if (preferFinished && covered(subset, 0)) continue;
             search(subset, level, true, SHALLOW_PROBE_NODES);
         }
@@ -186,12 +190,15 @@ public final class WholeOrderSolver {
         // 一项连乐观上界都达不到就能判整单无解，避免先枚举清单前面的大标签配方。
         if (!covered(delivery, level)) return false;
         Score goalBound = firstFeasible ? null : goalBound(level);
+        long startNodes = explored;
         Stage initial = new Stage(level, delivery, Map.of(), 0);
         pending.push(() -> expand(initial, new Path(0, null)));
         while (!pending.isEmpty() && !cancelled() && nodes-- > 0) {
             if (best != null) {
                 if (firstFeasible || best.score().equals(goalBound)) break;
-                if (expired != null && OrderCostBounds.withinFivePercent(best.score(), goalBound)) {
+                // 铁锭等固定投入会稀释整单压力差。可替换格先给深层分支一轮比较机会，仍遵守总期限。
+                boolean comparedVariants = level == 0 || variants.isEmpty() || explored - startNodes >= SHALLOW_PROBE_NODES;
+                if (expired != null && comparedVariants && OrderCostBounds.withinFivePercent(best.score(), goalBound)) {
                     nearOptimal = true;
                     break;
                 }
@@ -405,9 +412,7 @@ public final class WholeOrderSolver {
         if (index == items.size()) return;
         String item = items.get(index);
         int next = index + 1;
-        long other = 0;
-        for (int i = next; i < items.size() && other < units; i++) other = saturatedAdd(other, room(upper, stage.earlier, items.get(i)));
-        choices(Math.max(0, units - other), Math.min(units, room(upper, stage.earlier, item)), count -> {
+        distributeUnits(items, index, units, stage, count -> {
             List<Share> allocated = shares;
             Stage updated = stage;
             if (count > 0) {
@@ -419,9 +424,37 @@ public final class WholeOrderSolver {
         });
     }
 
+    /** 先给更便宜的变种留量，同价时先试均分。估价只影响顺序，不能排除有专用格或原料争用的其他解。 */
+    private void distributeUnits(List<String> items, int index, long units, Stage stage, LongConsumer visit) {
+        int layer = stage.level - 1;
+        Map<String, Long> upper = capacities.get(layer);
+        String item = items.get(index);
+        Score price = bounds.unitCost(layer, item);
+        long others = 0;
+        long cheaper = 0;
+        int peers = 1;
+        for (int i = index + 1; i < items.size(); i++) {
+            String alternative = items.get(i);
+            long available = room(upper, stage.earlier, alternative);
+            if (available <= 0) continue;
+            others = saturatedAdd(others, available);
+            int order = bounds.unitCost(layer, alternative).compare(price, request.policy());
+            if (order < 0) cheaper = saturatedAdd(cheaper, available);
+            else if (order == 0) peers++;
+        }
+        long min = Math.max(0, units - others);
+        long max = Math.min(units, room(upper, stage.earlier, item));
+        if (min > max) return;
+        long first = Math.clamp(Math.ceilDiv(units - cheaper, peers), min, max);
+        if (first > min) choices(min, first - 1, visit);
+        if (first < max) choices(first + 1, max, visit);
+        pending.push(() -> visit.accept(first));
+    }
+
     private void chooseSources(Map<String, Long> needs, Path path) {
         long pressure = 0;
         long protectedUnits = 0;
+        long repeatedPairs = 0;
         for (Map.Entry<String, Long> entry : needs.entrySet()) {
             String item = entry.getKey();
             long units = entry.getValue();
@@ -429,15 +462,16 @@ public final class WholeOrderSolver {
             if (units > usable) return;
             pressure = Math.addExact(pressure, Math.multiplyExact(units, SupplySolver.unitPressure(usable)));
             if (request.preferKeeping().contains(item)) protectedUnits = Math.addExact(protectedUnits, units);
+            if (variants.contains(item)) repeatedPairs = saturatedAdd(repeatedPairs, Score.countPairs(units));
         }
-        withdraw(needs, 0, Set.of(), new Score(protectedUnits, pressure, path.crafts), path.history);
+        withdraw(needs, 0, Set.of(), new Score(protectedUnits, pressure, path.crafts, repeatedPairs), path.history);
     }
 
     private void withdraw(Map<String, Long> needs, int index, Set<String> visited, Score score, History history) {
         if (best != null) {
             if (score.compare(best.score(), request.policy()) >= 0) return;
             long operations = saturatedAdd(score.operations(), minimumVisitCost(needs, index, visited));
-            if (new Score(score.protectedUnits(), score.pressure(), operations).compare(best.score(), request.policy()) >= 0) return;
+            if (score.withOperations(operations).compare(best.score(), request.policy()) >= 0) return;
         }
         if (needs.isEmpty()) {
             List<Action> actions = new ArrayList<>();
@@ -464,7 +498,7 @@ public final class WholeOrderSolver {
         if (!visited.contains(source.box())) {
             opened = new HashSet<>(visited);
             opened.add(source.box());
-            cost = new Score(score.protectedUnits(), score.pressure(), Math.addExact(score.operations(), source.visitCost()));
+            cost = score.withOperations(Math.addExact(score.operations(), source.visitCost()));
         }
         Set<String> nextVisited = opened;
         Score nextScore = cost;

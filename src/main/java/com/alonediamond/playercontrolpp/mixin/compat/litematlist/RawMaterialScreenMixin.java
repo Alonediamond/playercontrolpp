@@ -15,9 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 而本模组要「跟随 LitematList 的层数」，只能挂在它每次重建配方树的时候
  * （{@code loadOrAnalyze()} 开头，此时字段已是最新值）顺手抄一份出来。
  *
- * <p>字段名与方法名在 1.7.2 的 1.21.10 / 1.21.11 / 26.1.2 / 26.2 四个 jar 上逐版本核对过。
- * 注入刻意写成 {@code require = 0}：将来 LitematList 改了私有方法名时，最坏的结果是观察不到
- * 层数、退回本模组自己的配置，而不是让玩家的游戏崩在类变换阶段。
+ * <p>使用 {@code require = 0}，私有方法变化时仍允许回退到配置的追溯层数。
  */
 @Mixin(targets = "com.litematlist.gui.RawMaterialScreen", remap = false)
 public abstract class RawMaterialScreenMixin {

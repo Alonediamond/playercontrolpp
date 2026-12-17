@@ -9,13 +9,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import com.alonediamond.playercontrolpp.compat.DrawCtx;
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
-import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.gui.ConfigSections.Section;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.route.RouteManager;
 
-import fi.dy.masa.malilib.config.IConfigBase;
 import fi.dy.masa.malilib.gui.GuiConfigsBase.ConfigOptionWrapper;
 import fi.dy.masa.malilib.gui.GuiConfigsBase;
 import fi.dy.masa.malilib.gui.button.ButtonBase;
@@ -29,7 +27,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 public class PlayerControlppConfigGui extends GuiConfigsBase {
@@ -152,42 +149,18 @@ public class PlayerControlppConfigGui extends GuiConfigsBase {
     @Override
     public List<ConfigOptionWrapper> getConfigs() {
         if (selectedTab.requiresBaritone() && !baritoneAvailable()) {
-            return Collections.emptyList();
+            return List.of();
         }
-        switch (selectedTab) {
-            case HOTKEYS:
-                // 自动化热键在各自页面内，主要功能页保持简洁；未装 Baritone 时完全不可见。
-                List<IConfigBase> hotkeyItems = new ArrayList<>();
-                hotkeyItems.add(Configs.Hotkeys.OPEN_CONFIG_GUI);
-                hotkeyItems.add(Configs.Hotkeys.AUTO_FORWARD);
-                hotkeyItems.add(Configs.Hotkeys.QUICK_TURN);
-                hotkeyItems.add(Configs.Hotkeys.RECORDING_TOGGLE);
-                hotkeyItems.add(Configs.Hotkeys.AUTO_CACHE_NEARBY_CONTAINERS);
-                hotkeyItems.add(Configs.Hotkeys.CACHE_SCHEMATIC_SELECTION_CONTAINERS);
-                hotkeyItems.add(Configs.Hotkeys.WATER_FILL_TOGGLE);
-                return ConfigOptionWrapper.createFor(hotkeyItems);
-            case ROUTE_HOTKEYS:
-                return ConfigOptionWrapper.createFor(
-                        new ArrayList<>(RouteManager.getInstance().getRouteHotkeyList()));
-            case SETTINGS:
-                List<IConfigBase> settings = new ArrayList<>(Configs.Settings.OPTIONS);
-                settings.removeAll(Configs.Settings.RECORDING_OPTIONS);
-                settings.add(Configs.CacheNearbySettings.CONTAINER_WHITELIST);
-                return ConfigOptionWrapper.createFor(settings);
-            case HIGHLIGHTS:
-            case GATHER:
-            case CRAFTING:
-            case RESTOCK:
-                return ConfigOptionWrapper.createFor(ConfigSections.forTab(selectedTab).get(sectionIndex).options());
-            case MARKS:
-            case MATERIAL_QUEUE:
-                return Collections.emptyList();
-            case ROUTES:
-                return Collections.emptyList();
-            case RECORDING_FEATURES:
-                return ConfigOptionWrapper.createFor(Configs.Settings.RECORDING_OPTIONS);
-        }
-        return Collections.emptyList();
+        return switch (selectedTab) {
+            case HOTKEYS -> ConfigOptionWrapper.createFor(ConfigSections.HOTKEYS);
+            case SETTINGS -> ConfigOptionWrapper.createFor(ConfigSections.SETTINGS);
+            case RECORDING_FEATURES -> ConfigOptionWrapper.createFor(ConfigSections.RECORDING);
+            case ROUTE_HOTKEYS -> ConfigOptionWrapper.createFor(
+                    new ArrayList<>(RouteManager.getInstance().getRouteHotkeyList()));
+            case HIGHLIGHTS, GATHER, CRAFTING, RESTOCK -> ConfigOptionWrapper.createFor(
+                    ConfigSections.forTab(selectedTab).get(sectionIndex).options());
+            case MARKS, MATERIAL_QUEUE, ROUTES, RECORDING -> List.of();
+        };
     }
 
     //#if MC >= 260000
