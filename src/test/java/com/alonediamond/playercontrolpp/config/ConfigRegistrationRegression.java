@@ -2,6 +2,8 @@ package com.alonediamond.playercontrolpp.config;
 
 import com.alonediamond.playercontrolpp.gui.ConfigSearchRegression;
 import com.google.gson.JsonObject;
+import fi.dy.masa.malilib.gui.config.registry.ConfigScreenRegistry;
+import fi.dy.masa.malilib.util.data.ModInfo;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -11,6 +13,7 @@ public final class ConfigRegistrationRegression {
     private ConfigRegistrationRegression() {}
 
     public static int run() {
+        checkConfigSwitcher();
         JsonObject original = Configs.writeOptions();
         try {
             checkVisibleKeys(original);
@@ -25,7 +28,7 @@ public final class ConfigRegistrationRegression {
             check(Configs.BaritoneSettings.SOLVER_WHOLE_WAIT_SECONDS.getIntegerValue() == 4, "旧求解配置可读");
             check(Configs.BaritoneSettings.MINING_STALL_SECONDS.getDoubleValue() == 5.05, "秒数编辑共用原 tick 值");
             check(changed.equals(Configs.writeOptions()), "重新保存保留分类、类型与数值");
-            int checks = 7;
+            int checks = 8;
             for (ConfigChoice first : new ConfigChoice[] {
                     BuildLayerMode.OFF, BuildMatchMode.STRICT, CraftStationSource.AUTO, StorageMode.SIMULATE,
                     MaterialSource.LITEMATICA, RawMaterialMode.DISABLED, RestockContainerSource.MARKED }) {
@@ -35,6 +38,14 @@ public final class ConfigRegistrationRegression {
         } finally {
             Configs.readOptions(original);
         }
+    }
+
+    private static void checkConfigSwitcher() {
+        ConfigScreenRegistry screens = new ConfigScreenRegistry();
+        InitHandler.registerConfigScreen(screens);
+        ModInfo expected = new ModInfo("playercontrolpp", "PlayerControl++");
+        check(screens.getAllModsWithConfigScreens().size() == 1
+                && screens.getConfigScreenFactoryFor(expected) != null, "首次打开配置前即可从 MaLiLib 切换到本模组");
     }
 
     private static void checkVisibleKeys(JsonObject root) {

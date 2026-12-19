@@ -1,5 +1,6 @@
 package com.alonediamond.playercontrolpp.input;
 
+import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
 import com.alonediamond.playercontrolpp.route.RouteManager;
@@ -16,8 +17,6 @@ import java.util.List;
  */
 public class KeybindProvider implements IKeybindProvider {
 
-    private static final String MOD_NAME = "PlayerControl++";
-
     @Override
     public void addKeysToMap(IKeybindManager manager) {
         for (IHotkey hotkey : Configs.Hotkeys.HOTKEY_LIST) {
@@ -32,11 +31,11 @@ public class KeybindProvider implements IKeybindProvider {
     public void addHotkeys(IKeybindManager manager) {
         List<IHotkey> allHotkeys = new ArrayList<>(Configs.Hotkeys.HOTKEY_LIST);
         allHotkeys.addAll(RouteManager.getInstance().getRouteHotkeyList());
-        manager.addHotkeysForCategory(MOD_NAME, "playercontrolpp.gui.tab.hotkeys", allHotkeys);
+        manager.addHotkeysForCategory(Playercontrolpp.MOD_NAME, "playercontrolpp.gui.tab.hotkeys", allHotkeys);
 
         // Baritone 分类只有在三个配套模组都装了时才有意义。
         if (AutoMaterialGatherer.areAllThreeModsPresent()) {
-            manager.addHotkeysForCategory(MOD_NAME, "playercontrolpp.gui.tab.baritone",
+            manager.addHotkeysForCategory(Playercontrolpp.MOD_NAME, "playercontrolpp.gui.tab.baritone",
                     List.of(Configs.Hotkeys.BARITONE_AUTO_GATHER));
         }
     }

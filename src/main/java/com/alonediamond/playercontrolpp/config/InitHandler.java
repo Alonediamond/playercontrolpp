@@ -13,6 +13,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.MarkDirectory;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.BlacklistSelection;
 import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSurveyFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
+import com.alonediamond.playercontrolpp.gui.PlayerControlppConfigGui;
 import com.alonediamond.playercontrolpp.input.KeybindCallbacks;
 import com.alonediamond.playercontrolpp.input.KeybindProvider;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
@@ -28,7 +29,10 @@ import com.alonediamond.playercontrolpp.route.RouteManager;
 import fi.dy.masa.malilib.config.ConfigManager;
 import fi.dy.masa.malilib.event.InitializationHandler;
 import fi.dy.masa.malilib.event.InputEventHandler;
+import fi.dy.masa.malilib.gui.config.registry.ConfigScreenRegistry;
 import fi.dy.masa.malilib.interfaces.IInitializationHandler;
+import fi.dy.masa.malilib.registry.Registry;
+import fi.dy.masa.malilib.util.data.ModInfo;
 
 public final class InitHandler implements IInitializationHandler {
 
@@ -44,6 +48,7 @@ public final class InitHandler implements IInitializationHandler {
     public void registerModHandlers() {
         // malilib 在所有模组注册完后统一读配置并重建按键映射。
         ConfigManager.getInstance().registerConfigHandler(Playercontrolpp.MOD_ID, new Configs());
+        registerConfigScreen(Registry.CONFIG_SCREEN);
         RouteManager.getInstance().loadRoutes();
         InputEventHandler.getKeybindManager().registerKeybindProvider(new KeybindProvider());
         KeybindCallbacks.register();
@@ -51,6 +56,11 @@ public final class InitHandler implements IInitializationHandler {
         registerFeatures();
         ClientEventHandler.register();
         checkIntegrations();
+    }
+
+    static void registerConfigScreen(ConfigScreenRegistry screens) {
+        screens.registerConfigScreenFactory(new ModInfo(
+                Playercontrolpp.MOD_ID, Playercontrolpp.MOD_NAME, () -> new PlayerControlppConfigGui(null)));
     }
 
     private static void checkIntegrations() {

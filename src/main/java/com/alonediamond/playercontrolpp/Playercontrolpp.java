@@ -15,6 +15,7 @@ public class Playercontrolpp implements ModInitializer {
      * 其他类一律引用这个常量而不是重复字面量——写错的话 malilib 会静默找不到配置，不会报错。
      */
     public static final String MOD_ID = "playercontrolpp";
+    public static final String MOD_NAME = "PlayerControl++";
 
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
