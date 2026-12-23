@@ -65,8 +65,11 @@ public class QuickShulkerIntegration {
         return ItemUtil.isShulkerBox(stack) && stack.getCount() == 1;
     }
 
+    /** 检查本地开关与实际注册。服务端是否允许打开仍需等待菜单确认。 */
+    public boolean canRequestOpen(ItemStack stack) { return false; }
+
     /**
-     * 通过 QuickShulker 自己的发包函数打开潜影盒。
+     * 请求打开背包中的潜影盒或工作站。
      *
      * <p>服务端是对着 {@code player.containerMenu} 解析槽位的，所以只有当前打开的是玩家自己的
      * 物品栏菜单时这个调用才有意义——开着箱子时同一个索引指向完全不同的槽位。
@@ -74,7 +77,7 @@ public class QuickShulkerIntegration {
      *
      * @param menuSlot {@code InventoryMenu} 界面空间的槽位索引，从物品栏索引换算请用
      *                 {@link #menuSlotForInventorySlot(int)}
-     * @return 仅在 QuickShulker 未加载或调用失败时返回 false
+     * @return true 仅表示已提交请求，调用方仍需等待对应菜单
      */
     public boolean openShulkerBox(int menuSlot) { return false; }
 

@@ -26,7 +26,6 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.LinkedHashMap;
@@ -55,12 +54,6 @@ final class CraftingController {
         INVENTORY_FULL
     }
 
-    /** 用哪种工作站。 */
-    private enum Station { CRAFTING_TABLE, STONECUTTER }
-
-    /** 工作站从哪里来：背包装备（QuickShulker）或世界里记录好的坐标。 */
-    private enum StationSource { INVENTORY, WORLD }
-
     /** 摆料方式：先试服务端的包，不行就自己点。 */
     private enum PlaceMode { PACKET, MANUAL }
 
@@ -73,7 +66,7 @@ final class CraftingController {
     private static final int STONECUTTER_INPUT_SLOT = 0;
     private static final int STONECUTTER_RESULT_SLOT = 1;
 
-    /** 发开盒包之后等工作站界面出现的 tick 数。 */
+    /** 请求打开后最多轮询 20 次，每次未就绪后间隔 1 tick。 */
     private static final int OPEN_WAIT_TICKS = 20;
     /** 每次点击之间的间隔。 */
     private static final int ACTION_COOLDOWN = 4;
@@ -90,7 +83,7 @@ final class CraftingController {
 
     private final QuickShulkerIntegration quickShulker = QuickShulkerIntegration.getInstance();
 
-    private enum Stage { IDLE, TRAVEL, OPEN, PREPARE, TAKE, CLOSE }
+    private enum Stage { IDLE, TRAVEL, OPEN, WAIT_OPEN, PREPARE, TAKE, CLOSE }
 
     private static final int TRAVEL_TIMEOUT_TICKS = 400;
     /** 距工作站多近才算到达（略大于交互距离，抵达后还要能右键到）。 */
@@ -108,25 +101,19 @@ final class CraftingController {
     private Item stonecutterInput;
     /** 本批允许投入的剩余数量，不能借用清单或祖先帧的预留。 */
     private int stonecutterInputBudget;
-    private Station station = Station.CRAFTING_TABLE;
-    /** 工作站的物品栏槽位（{@link StationSource#INVENTORY} 时有效）。 */
-    private int stationSlot = -1;
-    /** 工作站的世界坐标（{@link StationSource#WORLD} 时有效）。 */
+    private Kind station;
+    /** 仅在走世界标记时有值，背包请求失败后保留原工作站类型和配方。 */
     private BlockPos stationPos;
-    /** 这一次实际选中的来源（背包或世界坐标），由选站流程写入。 */
-    private StationSource source = StationSource.INVENTORY;
     /** 玩家配置的来源策略：自动 / 仅背包 / 仅世界坐标。 */
     private CraftStationSource mode = CraftStationSource.AUTO;
     /** 工作台或固定切石批次绑定的配方。 */
     private Plan recipe;
-    private Plan plannedRecipe;
     private IntSupplier outputCount;
     private int lastOutputCount;
-    private boolean openSent;
     private int replaceAttempts;
     private ExactPlacement exact;
     private RemainderStock remainderStock;
-    private AbstractContainerMenu exactMenu;
+    private AbstractContainerMenu openedMenu;
     private int exactStonecutterOption;
     private boolean exactTakeSent;
 
@@ -155,44 +142,31 @@ final class CraftingController {
         this.targetCount = order.target();
         this.stonecutterInput = order.stoneInput();
         this.stonecutterInputBudget = Math.max(0, order.inputBudget());
-        this.plannedRecipe = order.layout();
+        this.recipe = order.layout();
         this.outputCount = order.outputCount();
         this.lastOutputCount = outputCount.getAsInt();
         this.exact = placement;
         this.remainderStock = order.remainderStock();
-        this.exactMenu = null;
+        this.openedMenu = null;
         this.exactStonecutterOption = -1;
         this.exactTakeSent = false;
         // 每次合成重新读一次配置：玩家可能在备货运行期间改了工作站来源。
         this.mode = (CraftStationSource) Configs.BaritoneSettings.CRAFT_STATION_SOURCE.getOptionListValue();
-        this.source = StationSource.INVENTORY;
         this.stationPos = null;
 
         // 配方类型不支持的（熔炼 / 锻造）直接说做不了：调用方会保留已收集的子材料。
         if (order.recipeType() != null && !CraftingRecipes.isSupportedType(order.recipeType())) return false;
 
-        if (!pickStation(mc, order.recipeType())) return false;
-        if (placement != null) this.recipe = order.layout();
+        if (!selectStation(mc, order.recipeType())) return false;
 
-        this.stage = this.source == StationSource.WORLD && !canReachStation(mc)
-                ? Stage.TRAVEL
-                : Stage.OPEN;
         this.terminal = Result.ACTIVE;
         this.active = true;
         this.cooldown = 0;
-        this.waitTicks = 0;
-        this.travelTicks = 0;
-        this.openSent = false;
         this.replaceAttempts = 0;
         // 已固定变种及批次数量时由手动摆料精确执行；原版摆料包会擅自取用清单预留量。
-        this.packetUsable = plannedRecipe == null && (remainderStock == null || !remainderStock.hasFloors());
+        this.packetUsable = order.layout() == null && (remainderStock == null || !remainderStock.hasFloors());
         resetPlacement();
 
-        if (this.stage == Stage.TRAVEL) {
-            // 世界坐标模式：先把玩家送到工作站旁边。寻路会打断 Baritone 的其它进程，
-            // 但合成本来就是独占流程，取消挖矿/建造由调用方负责。
-            BaritoneIntegration.getInstance().pathTo(this.stationPos);
-        }
         return true;
     }
 
@@ -206,10 +180,10 @@ final class CraftingController {
             mc.player.closeContainer();
         }
         // 世界坐标模式下是我们让 Baritone 走过去的，取消时要一并停下，否则玩家会继续被带着走。
-        if (this.stage == Stage.TRAVEL || this.source == StationSource.WORLD) {
+        if (this.stationPos != null) {
             BaritoneIntegration.getInstance().cancelPathing();
         }
-        this.exactMenu = null;
+        this.openedMenu = null;
         this.exact = null;
         this.active = false;
         this.stage = Stage.IDLE;
@@ -225,6 +199,7 @@ final class CraftingController {
         switch (this.stage) {
             case TRAVEL -> doTravel(mc);
             case OPEN -> doOpen(mc);
+            case WAIT_OPEN -> waitForStation(mc);
             case PREPARE -> doPrepare(mc);
             case TAKE -> doTake(mc);
             case CLOSE -> doClose(mc);
@@ -283,37 +258,7 @@ final class CraftingController {
     }
 
     private void doOpen(Minecraft mc) {
-        if (this.openSent) {
-            // 包已经发出去了：这一支里**绝不能**再执行"关掉非物品栏菜单"的清理——
-            // 服务端刚打开的工作站菜单正好符合那个条件，会被我们自己立刻关掉，
-            // 现象就是"工作台界面闪一下就消失，然后报菜单从未出现"。
-            this.waitTicks++;
-            AbstractContainerMenu menu = stationMenu(mc);
-            if (menu != null) {
-                boolean expectedMenu = this.station == Station.STONECUTTER
-                        ? menu instanceof StonecutterMenu : menu instanceof CraftingMenu;
-                if (this.exact != null && !expectedMenu) {
-                    fail(mc, "unexpected menu for exact crafting");
-                    return;
-                }
-                if (this.exact != null) this.exactMenu = menu;
-                this.stage = Stage.PREPARE;
-                this.waitTicks = 0;
-                return;
-            }
-            if (this.waitTicks > OPEN_WAIT_TICKS) {
-                fail(mc, "workstation menu never appeared (menu="
-                        + mc.player.containerMenu.getClass().getSimpleName()
-                        + ", stationSlot=" + this.stationSlot + ")");
-                return;
-            }
-            this.cooldown = 1;
-            return;
-        }
-
-        // 还没发包：这时才需要先把别的容器关掉——QuickShulker 是按玩家自己的物品栏菜单
-        // 解析槽位的，开着箱子时同一个索引指向完全不同的槽位。世界坐标路径同样要求先关界面，
-        // 否则右键会落到已打开的容器上。
+        // 仅在首次交互前清理旧容器，等待回包时不能关闭刚打开的工作站。
         if (mc.player.containerMenu != mc.player.inventoryMenu) {
             if (this.exact != null) {
                 fail(mc, "another menu was open before exact crafting");
@@ -324,30 +269,59 @@ final class CraftingController {
             return;
         }
 
-        if (this.source == StationSource.WORLD) {
+        if (this.stationPos != null) {
             openWorldStation(mc);
             return;
         }
 
-        // 工作站可能在取料/存盒过程中被挪了位置，开之前重新确认一次它还在。
-        Item stationItem = this.station == Station.STONECUTTER ? Items.STONECUTTER : Items.CRAFTING_TABLE;
-        if (!ItemUtil.is(mc.player.getInventory().getItem(this.stationSlot), stationItem)) {
-            int again = findInInventory(mc, stationItem);
-            if (again < 0) {
-                fail(mc, stationItem + " is gone");
-                return;
-            }
-            this.stationSlot = again;
-        }
-
-        int menuSlot = PlayerUtil.menuSlotOf(mc.player.inventoryMenu, mc.player.getInventory(), this.stationSlot);
+        // 取料、存盒后槽位可能已变。只向玩家自己的背包菜单发送请求。
+        Inventory inventory = mc.player.getInventory();
+        int slot = this.station.portableSlot(inventory);
+        int menuSlot = slot < 0 ? -1 : PlayerUtil.menuSlotOf(mc.player.inventoryMenu, inventory, slot);
         if (menuSlot < 0 || !this.quickShulker.openShulkerBox(menuSlot)) {
-            fail(mc, "QuickShulker refused to open the workstation (menuSlot=" + menuSlot + ")");
+            handleOpenFailure(mc, "could not request portable workstation");
             return;
         }
-        this.openSent = true;
+        beginOpenWait();
+    }
+
+    private void beginOpenWait() {
+        this.stage = Stage.WAIT_OPEN;
         this.waitTicks = 0;
         this.cooldown = ACTION_COOLDOWN;
+    }
+
+    private void waitForStation(Minecraft mc) {
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        if (menu == mc.player.inventoryMenu) {
+            if (++this.waitTicks > OPEN_WAIT_TICKS) {
+                handleOpenFailure(mc, "workstation menu never appeared");
+            } else {
+                this.cooldown = 1;
+            }
+            return;
+        }
+
+        // 错误菜单不属于这次请求，不能向它摆料或带着它继续寻路。
+        if (stationMenu(mc) == null) {
+            fail(mc, "unexpected menu while opening workstation");
+            return;
+        }
+        this.openedMenu = menu;
+        this.stage = Stage.PREPARE;
+    }
+
+    private void handleOpenFailure(Minecraft mc, String reason) {
+        boolean inventoryOpen = mc.player.containerMenu == mc.player.inventoryMenu;
+        if (canRetryAtMark(this.mode, this.stationPos, inventoryOpen, mc.player.inventoryMenu.getCarried())
+                && selectWorldStation(mc)) return;
+        fail(mc, reason);
+    }
+
+    /** 只在背包请求尚未获得菜单、没有待退物品时回退一次。 */
+    static boolean canRetryAtMark(CraftStationSource mode, BlockPos attemptedMark,
+                                  boolean inventoryOpen, ItemStack carried) {
+        return mode == CraftStationSource.AUTO && attemptedMark == null && inventoryOpen && carried.isEmpty();
     }
 
     /** 世界坐标路径：对着工作站方块的最近面发右键。 */
@@ -368,9 +342,7 @@ final class CraftingController {
         }
 
         BlockInteraction.useNearestFace(mc, this.stationPos);
-        this.openSent = true;
-        this.waitTicks = 0;
-        this.cooldown = ACTION_COOLDOWN;
+        beginOpenWait();
     }
 
     private void doPrepare(Minecraft mc) {
@@ -383,7 +355,7 @@ final class CraftingController {
             prepareExact(mc, menu);
             return;
         }
-        if (this.station == Station.CRAFTING_TABLE) {
+        if (this.station == Kind.CRAFTING_TABLE) {
             prepareCrafting(mc, menu);
         } else {
             prepareStonecutter(mc, menu);
@@ -427,11 +399,11 @@ final class CraftingController {
     }
 
     private void prepareExact(Minecraft mc, AbstractContainerMenu menu) {
-        if (menu != this.exactMenu || !menu.getCarried().isEmpty() || !exact.recipeCurrent().getAsBoolean()) {
+        if (menu != this.openedMenu || !menu.getCarried().isEmpty() || !exact.recipeCurrent().getAsBoolean()) {
             fail(mc, "workstation, cursor or recipe changed during exact crafting");
             return;
         }
-        if (this.station == Station.STONECUTTER) {
+        if (this.station == Kind.STONECUTTER) {
             prepareExactStonecutter(mc, (StonecutterMenu) menu);
             return;
         }
@@ -706,7 +678,7 @@ final class CraftingController {
             this.cooldown = ACTION_COOLDOWN;
             return;
         }
-        int resultIndex = this.station == Station.CRAFTING_TABLE ? CRAFT_RESULT_SLOT : STONECUTTER_RESULT_SLOT;
+        int resultIndex = this.station == Kind.CRAFTING_TABLE ? CRAFT_RESULT_SLOT : STONECUTTER_RESULT_SLOT;
         Slot resultSlot = menu.getSlot(resultIndex);
         if (resultSlot != null && resultSlot.hasItem()) {
             if (!ItemUtil.is(resultSlot.getItem(), item)) {
@@ -734,7 +706,7 @@ final class CraftingController {
     }
 
     private void takeExact(Minecraft mc, AbstractContainerMenu menu) {
-        if (menu != this.exactMenu || !menu.getCarried().isEmpty()) {
+        if (menu != this.openedMenu || !menu.getCarried().isEmpty()) {
             fail(mc, "workstation or cursor changed during exact crafting");
             return;
         }
@@ -755,14 +727,14 @@ final class CraftingController {
             fail(mc, "inventory or fixed grid changed before taking exact output");
             return;
         }
-        int resultSlot = this.station == Station.STONECUTTER ? STONECUTTER_RESULT_SLOT : CRAFT_RESULT_SLOT;
+        int resultSlot = this.station == Kind.STONECUTTER ? STONECUTTER_RESULT_SLOT : CRAFT_RESULT_SLOT;
         ItemStack result = menu.getSlot(resultSlot).getItem();
         if (result.isEmpty()) {
             if (++this.placeTicks > RESULT_WAIT_TICKS) fail(mc, "no exact crafting result");
             return;
         }
         if (!matchesExactInput(result, item, recipe.outputCount())
-                || this.station == Station.STONECUTTER && !hasExactStonecutterSelection((StonecutterMenu) menu)) {
+                || this.station == Kind.STONECUTTER && !hasExactStonecutterSelection((StonecutterMenu) menu)) {
             fail(mc, "unexpected item, components or yield in exact crafting result");
             return;
         }
@@ -786,12 +758,12 @@ final class CraftingController {
     }
 
     private boolean exactResultReceived(AbstractContainerMenu menu) {
-        int resultSlot = this.station == Station.STONECUTTER ? STONECUTTER_RESULT_SLOT : CRAFT_RESULT_SLOT;
+        int resultSlot = this.station == Kind.STONECUTTER ? STONECUTTER_RESULT_SLOT : CRAFT_RESULT_SLOT;
         return outputCount.getAsInt() == this.targetCount && matchesExactGrid(menu, 0) && !menu.getSlot(resultSlot).hasItem();
     }
 
     private boolean matchesExactGrid(AbstractContainerMenu menu, int remaining) {
-        if (this.station == Station.STONECUTTER) {
+        if (this.station == Kind.STONECUTTER) {
             return matchesExactInput(menu.getSlot(STONECUTTER_INPUT_SLOT).getItem(), this.stonecutterInput, remaining);
         }
         for (int index = 0; index < CRAFT_GRID_SLOTS; index++) {
@@ -822,22 +794,21 @@ final class CraftingController {
     }
 
     private void doClose(Minecraft mc) {
-        if (this.exact != null && (!ownsOpenMenu(mc) || !this.exactMenu.getCarried().isEmpty()
-                || !exactResultReceived(this.exactMenu))) {
+        if (this.exact != null && (!ownsOpenMenu(mc) || !this.openedMenu.getCarried().isEmpty()
+                || !exactResultReceived(this.openedMenu))) {
             fail(mc, "exact batch changed before closing the workstation");
             return;
         }
         if (ownsOpenMenu(mc)) {
             mc.player.closeContainer();
         }
-        this.exactMenu = null;
+        this.openedMenu = null;
         this.exact = null;
         finish(Result.DONE);
     }
 
     private boolean ownsOpenMenu(Minecraft mc) {
-        if (this.exact != null) return mc.player.containerMenu == this.exactMenu;
-        return mc.player.containerMenu != mc.player.inventoryMenu;
+        return this.openedMenu != null && mc.player.containerMenu == this.openedMenu;
     }
 
     private void finish(Result result) {
@@ -863,84 +834,40 @@ final class CraftingController {
 
     // ---- 选站 / 配方 ----
 
-    /**
-     * 按已经备料的配方类型挑工作站；换工作站可能改变投入数量，不能临时替换配方。
-     *
-     * <p>每种工作站按配置决定从哪来：背包（QuickShulker）或世界坐标。自动模式下先背包、
-     * 后世界坐标——装了 QuickShulker 的玩家不必为此多走路，没装的玩家也能靠标记的坐标工作。
-     *
-     * @return false = 当前配方需要的工作站不可用，或没有可用配方
-     */
-    private boolean pickStation(Minecraft mc, String recipeType) {
-        boolean preferStonecutter = "stonecutting".equals(recipeType);
-        Item preferred = preferStonecutter ? Items.STONECUTTER : Items.CRAFTING_TABLE;
-        return tryStation(mc, preferred, preferStonecutter);
-    }
+    private boolean selectStation(Minecraft mc, String recipeType) {
+        if ("stonecutting".equals(recipeType)) {
+            this.station = Kind.STONECUTTER;
+            if (ItemUtil.countLoose(mc.player, this.stonecutterInput) == 0) return false;
+        } else {
+            this.station = Kind.CRAFTING_TABLE;
+            if (this.recipe == null) this.recipe = CraftingRecipes.find(mc, this.item);
+            if (this.recipe == null) return false;
+        }
 
-    private boolean tryStation(Minecraft mc, Item stationItem, boolean stonecutter) {
-        // 1) 背包里的工作站（需要 QuickShulker 才能就地打开）。
-        if (this.mode != CraftStationSource.WORLD && tryInventoryStation(mc, stationItem, stonecutter)) return true;
-        // 2) 世界坐标里记录的工作站（不装 QuickShulker 也能用）。
-        if (this.mode != CraftStationSource.INVENTORY && tryWorldStation(mc, stonecutter)) return true;
-        return false;
-    }
-
-    private boolean tryInventoryStation(Minecraft mc, Item stationItem, boolean stonecutter) {
-        int slot = findInInventory(mc, stationItem);
-        if (slot < 0) return false;
-        // 已装 QuickShulker 才可能就地打开手上的工作站。
-        if (!this.quickShulker.isLoaded()) return false;
-
-        if (stonecutter) {
-            // 切石机的配方要等输入物品进了输入格才存在，这里只确认"有站 + 有输入材料"。
-            if (this.stonecutterInput == null || findInInventory(mc, this.stonecutterInput) < 0) return false;
-            this.station = Station.STONECUTTER;
-            this.stationSlot = slot;
-            this.stationPos = null;
-            this.source = StationSource.INVENTORY;
-            this.recipe = null;
+        if (this.mode != CraftStationSource.WORLD && this.station.portableSlot(mc.player.getInventory()) >= 0) {
+            this.stage = Stage.OPEN;
             return true;
         }
-
-        Plan plan = this.plannedRecipe != null ? this.plannedRecipe : CraftingRecipes.find(mc, this.item);
-        if (plan == null) return false;
-        this.station = Station.CRAFTING_TABLE;
-        this.stationSlot = slot;
-        this.stationPos = null;
-        this.source = StationSource.INVENTORY;
-        this.recipe = plan;
-        return true;
+        return this.mode != CraftStationSource.INVENTORY && selectWorldStation(mc);
     }
 
-    /**
-     * 世界坐标工作站：找玩家记录过、且当前维度里最近的那一个。
-     *
-     * <p>切石机同样要求背包里有输入材料——右键打开的只是工作站，原料还是要从身上摆过去。
-     */
-    private boolean tryWorldStation(Minecraft mc, boolean stonecutter) {
-        Kind kind = stonecutter ? Kind.STONECUTTER : Kind.CRAFTING_TABLE;
-        BlockPos pos = CraftStationManager.getInstance().nearest(mc, kind);
-        if (pos == null) return false;
+    /** 首选世界站和背包失败后的回退共用同一条路径。重新找点，不重新选配方。 */
+    private boolean selectWorldStation(Minecraft mc) {
+        this.stationPos = CraftStationManager.getInstance().nearest(mc, this.station);
+        if (this.stationPos == null) return false;
 
-        if (stonecutter) {
-            if (this.stonecutterInput == null || findInInventory(mc, this.stonecutterInput) < 0) return false;
-            this.station = Station.STONECUTTER;
-            this.recipe = null;
+        this.travelTicks = 0;
+        if (canReachStation(mc)) {
+            this.stage = Stage.OPEN;
         } else {
-            Plan plan = this.plannedRecipe != null ? this.plannedRecipe : CraftingRecipes.find(mc, this.item);
-            if (plan == null) return false;
-            this.station = Station.CRAFTING_TABLE;
-            this.recipe = plan;
+            this.stage = Stage.TRAVEL;
+            BaritoneIntegration.getInstance().pathTo(this.stationPos);
         }
-        this.stationSlot = -1;
-        this.stationPos = pos;
-        this.source = StationSource.WORLD;
         return true;
     }
 
     private Availability stationAvailability(Minecraft mc) {
-        Kind kind = this.station == Station.STONECUTTER ? Kind.STONECUTTER : Kind.CRAFTING_TABLE;
-        return mc.level == null ? Availability.INVALID : kind.availability(mc.level, this.stationPos);
+        return mc.level == null ? Availability.INVALID : this.station.availability(mc.level, this.stationPos);
     }
 
     /** @return 玩家离工作站够不够近，可以直接右键。 */
@@ -950,15 +877,6 @@ final class CraftingController {
         BlockPos pos = this.stationPos;
         double reach = PlayerUtil.blockReach(mc.player) + TRAVEL_REACH_PADDING;
         return BlockInteraction.distanceToBlockSq(eye, pos) <= reach * reach;
-    }
-
-    /** @return 物品栏里第一个 {@code wanted} 的槽位；没有则 -1。 */
-    private static int findInInventory(Minecraft mc, Item wanted) {
-        if (wanted == null || mc.player == null) return -1;
-        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
-            if (ItemUtil.is(mc.player.getInventory().getItem(i), wanted)) return i;
-        }
-        return -1;
     }
 
     /**
@@ -1060,10 +978,11 @@ final class CraftingController {
         return CRAFT_GRID_START + Math.min(Math.max(slot, 0), CRAFT_GRID_SLOTS - 1);
     }
 
-    private static AbstractContainerMenu stationMenu(Minecraft mc) {
+    private AbstractContainerMenu stationMenu(Minecraft mc) {
         AbstractContainerMenu menu = mc.player == null ? null : mc.player.containerMenu;
-        if (menu instanceof CraftingMenu || menu instanceof StonecutterMenu) return menu;
-        return null;
+        if (this.openedMenu != null && menu != this.openedMenu) return null;
+        if (this.station == Kind.STONECUTTER) return menu instanceof StonecutterMenu ? menu : null;
+        return menu instanceof CraftingMenu ? menu : null;
     }
 
     private boolean resultReady(AbstractContainerMenu menu, int slotIndex) {

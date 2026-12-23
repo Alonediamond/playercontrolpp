@@ -5,12 +5,15 @@ import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Mark;
+import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
 import fi.dy.masa.malilib.config.options.ConfigStringList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -38,6 +41,16 @@ public final class CraftStationManager {
         }
 
         public ScopedBlockMarks marks() { return marks; }
+
+        /** 规划和实际选站共用同一个判据，允许堆叠和命名的工作站。 */
+        int portableSlot(Inventory inventory) {
+            QuickShulkerIntegration quick = QuickShulkerIntegration.getInstance();
+            for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
+                ItemStack stack = inventory.getItem(i);
+                if (stack.getItem() == item && quick.canRequestOpen(stack)) return i;
+            }
+            return -1;
+        }
 
         public Availability availability(Level level, BlockPos pos) {
             return ScopedBlockMarks.availability(level, pos, target -> level.getBlockState(target).is(block));

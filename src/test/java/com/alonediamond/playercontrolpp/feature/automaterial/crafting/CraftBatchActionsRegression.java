@@ -1,6 +1,7 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.crafting;
 
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes.SolverRecipe;
+import com.alonediamond.playercontrolpp.config.CraftStationSource;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Balance;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Craft;
@@ -45,7 +46,18 @@ public final class CraftBatchActionsRegression {
         regression.tightInventoryKeepsFetchOrder();
         regression.fitsResultsAndReturnedInputs();
         regression.statusAndInvalidation();
+        regression.portableStationFallback();
         return regression.checks;
+    }
+
+    private void portableStationFallback() {
+        CraftStationSource auto = CraftStationSource.AUTO;
+        check(CraftingController.canRetryAtMark(auto, null, true, ItemStack.EMPTY), "背包开站无响应时改走标记");
+        check(!CraftingController.canRetryAtMark(auto, BlockPos.ZERO, true, ItemStack.EMPTY), "世界站超时不循环");
+        check(!CraftingController.canRetryAtMark(auto, null, false, ItemStack.EMPTY), "其他菜单占用时不寻路");
+        check(!CraftingController.canRetryAtMark(auto, null, true, new ItemStack(Items.STONE)), "光标有物品时不寻路");
+        check(!CraftingController.canRetryAtMark(CraftStationSource.INVENTORY, null, true, ItemStack.EMPTY),
+                "仅背包模式不访问世界站");
     }
 
     private void cachedStockAndCraftOrder() {

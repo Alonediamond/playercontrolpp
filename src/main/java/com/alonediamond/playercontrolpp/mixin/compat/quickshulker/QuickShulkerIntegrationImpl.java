@@ -2,17 +2,19 @@ package com.alonediamond.playercontrolpp.mixin.compat.quickshulker;
 
 import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
 
+import net.kyrptonaught.quickshulker.QuickShulkerMod;
+import net.kyrptonaught.quickshulker.api.Util;
+import net.kyrptonaught.quickshulker.config.ConfigOptions;
 import net.kyrptonaught.quickshulker.network.OpenShulkerPacket;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 
-/**
- * {@link QuickShulkerIntegration} 的直连实现，由 MixinPlugin 在 QuickShulker 在场时注入。
- * QuickShulker 2.3.3（1.21.4）到 3.1.0（26.2）之间 {@code OpenShulkerPacket.sendOpenPacket(int)}
- * 的签名完全一致，无需版本分支。
- */
+/** QuickShulker 的可选直连实现。 */
 @Mixin(QuickShulkerIntegration.class)
 public abstract class QuickShulkerIntegrationImpl {
 
@@ -21,19 +23,30 @@ public abstract class QuickShulkerIntegrationImpl {
         return true;
     }
 
-    /**
-     * 通过 QuickShulker 自己的发包函数打开潜影盒。
-     *
-     * <p>服务端是对着 {@code player.containerMenu} 解析槽位的，所以只有当前打开的是玩家自己的
-     * 物品栏菜单时这个调用才有意义——开着箱子时同一个索引指向完全不同的槽位。
-     * 前置条件由 {@link QuickShulkerIntegration#canOpenFromInventory(Minecraft)} 检查。
-     */
+    @Overwrite(remap = false)
+    public boolean canRequestOpen(ItemStack stack) {
+        try {
+            // 开关在初始化时决定注册哪些物品。改完配置尚未重启时，两者可能不一致。
+            ConfigOptions config = QuickShulkerMod.getConfig();
+            if (stack.getItem() == Items.CRAFTING_TABLE && !config.quickCraftingTables) return false;
+            if (stack.getItem() == Items.STONECUTTER && !config.quickStonecutter) return false;
+            return !stack.isEmpty() && Util.isOpenableItem(stack);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     @Overwrite(remap = false)
     public boolean openShulkerBox(int menuSlot) {
+        Minecraft mc = Minecraft.getInstance();
+        if (!canOpenFromInventory(mc)) return false;
+        Player player = mc.player;
+        if (menuSlot < 0 || menuSlot >= player.inventoryMenu.slots.size()) return false;
+        if (!canRequestOpen(player.inventoryMenu.getSlot(menuSlot).getItem())) return false;
         try {
             OpenShulkerPacket.sendOpenPacket(menuSlot);
             return true;
-        } catch (Throwable e) {
+        } catch (RuntimeException | LinkageError e) {
             return false;
         }
     }

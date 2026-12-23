@@ -23,7 +23,6 @@ import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialIt
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration.RawNode;
-import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
 import com.alonediamond.playercontrolpp.inventory.InventoryCounts;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -174,9 +173,16 @@ final class OptimizedCraftBatch {
     }
 
     private boolean stationAvailable(CraftStationManager.Kind kind) {
-        return stationMode != CraftStationSource.INVENTORY && CraftStationManager.getInstance().hasAvailable(level, markScope, kind)
-                || stationMode != CraftStationSource.WORLD && QuickShulkerIntegration.getInstance().isLoaded()
-                && ItemUtil.countLoose(player, kind.item) > 0;
+        return hasWorldStation(kind) || hasPortableStation(kind);
+    }
+
+    private boolean hasWorldStation(CraftStationManager.Kind kind) {
+        return stationMode != CraftStationSource.INVENTORY
+                && CraftStationManager.getInstance().hasAvailable(level, markScope, kind);
+    }
+
+    private boolean hasPortableStation(CraftStationManager.Kind kind) {
+        return stationMode != CraftStationSource.WORLD && kind.portableSlot(player.getInventory()) >= 0;
     }
 
     private static SupplyModel.Policy selectedPolicy() {
@@ -427,9 +433,7 @@ final class OptimizedCraftBatch {
             // 唯一的随身工作站需留在背包里才能继续开站。带名字的站也可以打开，此时无需另留普通的一件。
             for (CraftStationManager.Kind kind : CraftStationManager.Kind.values()) {
                 Balance balance = inventory.apply(kind.item);
-                boolean portableOnly = stationMode != CraftStationSource.WORLD && QuickShulkerIntegration.getInstance().isLoaded()
-                        && (stationMode == CraftStationSource.INVENTORY
-                        || !CraftStationManager.getInstance().hasAvailable(level, markScope, kind));
+                boolean portableOnly = !hasWorldStation(kind) && hasPortableStation(kind);
                 if (portableOnly && balance.plain() > 0 && ItemUtil.countLoose(player, kind.item) == balance.plain()) {
                     protectedStock.merge(kind.item, balance.owned() - balance.plain() + 1, Math::max);
                 }
