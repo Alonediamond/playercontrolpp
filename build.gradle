@@ -36,6 +36,28 @@ preprocess {
 	}
 }
 
+// 九个版本共用一次生成结果，拼音库本身只供生成器和对照测试使用。
+ext.pinyinLibrary = 'com.belerweb:pinyin4j:2.5.1'
+repositories {
+	mavenCentral()
+}
+configurations {
+	pinyinGenerator
+}
+dependencies {
+	pinyinGenerator pinyinLibrary
+}
+
+tasks.register('generatePinyinTable', JavaExec) {
+	def generator = file('tools/GeneratePinyinTable.java')
+	def output = layout.buildDirectory.dir('generated/pinyin')
+	inputs.file(generator)
+	outputs.dir(output)
+	classpath = configurations.pinyinGenerator
+	mainClass = generator.absolutePath
+	args output.get().file('assets/playercontrolpp/pinyin.txt').asFile
+}
+
 tasks.register('buildAndGather', Sync) {
 	into layout.buildDirectory.dir('libs')
 	subprojects.each { subproject ->

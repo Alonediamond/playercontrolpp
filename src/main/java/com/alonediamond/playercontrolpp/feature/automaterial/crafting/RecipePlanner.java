@@ -2,7 +2,7 @@ package com.alonediamond.playercontrolpp.feature.automaterial.crafting;
 
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.RawMaterialMode;
+import com.alonediamond.playercontrolpp.config.choice.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
@@ -37,7 +37,7 @@ final class RecipePlanner {
     private final ToIntFunction<Item> reserved;
     private final Map<Item, List<ChestTrackerIntegration.Stock>> stocks = new HashMap<>();
     private final Map<Item, List<CraftingRecipes.Plan>> recipes = new HashMap<>();
-    private final Map<Item, Integer> held = new HashMap<>();
+    private final Map<Item, Integer> accounted = new HashMap<>();
     private Map<String, List<BlockPos>> knownMining;
     private boolean awaitingSurvey;
     private record Estimate(Item item, int amount, int depth, Set<Item> path) {}
@@ -85,7 +85,7 @@ final class RecipePlanner {
     private double estimateUncached(Item item, int amount, int depth, Set<Item> path) {
         if (path.contains(item)) return UNAVAILABLE;
         int target = RecipeAllocation.target(reserved.applyAsInt(item), amount);
-        int missing = Math.max(0, target - held.computeIfAbsent(item, ctx::countHeld));
+        int missing = Math.max(0, target - accounted.computeIfAbsent(item, ctx::countAccounted));
         if (missing == 0) return amount * OWNED_ITEM_COST;
         double cacheCost = 0;
         RemainderStock protection = ctx.remainderStock;

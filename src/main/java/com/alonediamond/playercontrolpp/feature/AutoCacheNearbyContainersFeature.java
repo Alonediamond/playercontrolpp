@@ -2,10 +2,6 @@ package com.alonediamond.playercontrolpp.feature;
 
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
-import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
-import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
-import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
 import com.alonediamond.playercontrolpp.interaction.ContainerOpenWait;
 import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
@@ -14,15 +10,10 @@ import com.alonediamond.playercontrolpp.util.PlayerUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -56,10 +47,6 @@ public class AutoCacheNearbyContainersFeature {
     private static final int AUTO_STOP_TICKS = 60;
     /** 倒计时期间的重扫间隔——扫描是这里最贵的一步，而玩家四分之一秒走不了多远。 */
     private static final int COUNTDOWN_SCAN_INTERVAL = 5;
-    /** 点击后等容器界面的 tick 数。 */
-    private static final int OPEN_WAIT_TICKS = 10;
-    /** 界面已开但内容包还没到时，最多再宽限的 tick 数。 */
-    private static final int CONTENT_WAIT_TICKS = 2;
     /** 单 tick 内最多推进几步状态；纯粹是防御性上限，正常只会走 1~2 步。 */
     private static final int MAX_STEPS_PER_TICK = 8;
 
@@ -68,18 +55,8 @@ public class AutoCacheNearbyContainersFeature {
     private static State state = State.SCANNING;
     private static BlockPos currentTarget;
     private static int stateTimer;
-    private static final ContainerOpenWait openWait = new ContainerOpenWait(OPEN_WAIT_TICKS, CONTENT_WAIT_TICKS);
+    private static final ContainerOpenWait openWait = ContainerCacheAccess.newOpenWait();
     private static int autoStopCountdown;
-
-    /**
-     * 白名单从 id 解析成方块实例后的结果。
-     *
-     * <p>早先的扫描是把方块的注册 id 拼成字符串再查表——立方体里约 1300 个位置，每 tick
-     * 每个位置一次注册表反查加一次字符串分配。解析成 {@code Set<Block>} 后内层只剩一次引用哈希查表。
-     */
-    private static Set<Block> whitelistBlocks = Collections.emptySet();
-    /** 构建 {@link #whitelistBlocks} 时用的配置值，用来发现玩家改了配置。 */
-    private static List<String> whitelistSource;
 
     /** 注册进 {@link FeatureRegistry}，见 {@code InitHandler}。 */
     public static final ClientFeature FEATURE = new ClientFeature() {
@@ -95,9 +72,7 @@ public class AutoCacheNearbyContainersFeature {
     }
 
     public static void toggle(Minecraft client) {
-        if (!enabled && (SchematicSelectionContainerCacheFeature.isActive()
-                || AutoMaterialGatherer.getInstance().isActive()
-                || AutoRestockFeature.getInstance().isActive())) {
+        if (!enabled && FeatureRegistry.containerTaskActive()) {
             MessageUtil.sendActionBar(client, "playercontrolpp.message.schematic_cache.busy");
             return;
         }
@@ -106,7 +81,7 @@ public class AutoCacheNearbyContainersFeature {
             resetState();
             MessageUtil.sendActionBar(client, "playercontrolpp.message.cache_nearby.on");
         } else {
-            closeGuiIfOpen(client);
+            ContainerMenus.close(client);
             resetState();
             MessageUtil.sendActionBar(client, "playercontrolpp.message.cache_nearby.off");
         }
@@ -178,7 +153,7 @@ public class AutoCacheNearbyContainersFeature {
         // 还有容器菜单开着就先关掉：可能是上一个容器超时之后才姗姗来迟地打开。
         // 它没被访问标记过，直接丢弃不落库，下一轮会重新正常开一次。
         if (mc.player.containerMenu != mc.player.inventoryMenu) {
-            closeGuiIfOpen(mc);
+            ContainerMenus.close(mc);
             return false;
         }
 
@@ -198,7 +173,7 @@ public class AutoCacheNearbyContainersFeature {
         currentTarget = target;
         openWait.begin();
         state = State.OPENING_CONTAINER;
-        openContainer(mc, target);
+        ContainerCacheAccess.open(mc, target);
     }
 
     private static boolean tickOpeningContainer(Minecraft mc) {
@@ -207,8 +182,8 @@ public class AutoCacheNearbyContainersFeature {
         ContainerOpenWait.Result result = openWait.tick(mc);
         if (result == ContainerOpenWait.Result.READY) {
             // 界面被吞了，ChestTracker 的关界面钩子没有 Screen 可读——内容一到就直写缓存库。
-            saveContainerToChestTracker(mc);
-            closeGuiIfOpen(mc);
+            ContainerCacheAccess.save(mc, currentTarget);
+            ContainerMenus.close(mc);
             currentTarget = null;
 
             int delay = Configs.Settings.CACHE_DELAY.getIntegerValue();
@@ -229,16 +204,6 @@ public class AutoCacheNearbyContainersFeature {
             return true; // 没消耗往返，立刻找下一个
         }
         return false;
-    }
-
-    /** 把当前目标容器直写进箱子追踪的缓存库（与投影选区缓存同一条路）。 */
-    private static boolean saveContainerToChestTracker(Minecraft mc) {
-        if (currentTarget == null) return false;
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        if (menu == mc.player.inventoryMenu) return false;
-
-        return ChestTrackerIntegration.getInstance().cacheContainer(
-                mc.level, currentTarget, mc.level.getBlockState(currentTarget), menu);
     }
 
     private static boolean tickAutoStopCountdown(Minecraft mc) {
@@ -276,7 +241,7 @@ public class AutoCacheNearbyContainersFeature {
      * @return 最近的、未访问过的白名单容器；没有则 {@code null}
      */
     private static BlockPos findNearestUncachedContainer(Minecraft mc) {
-        Set<Block> whitelist = whitelistBlocks();
+        Set<Block> whitelist = ContainerCacheAccess.whitelistedBlocks();
         if (whitelist.isEmpty()) return null;
 
         Level level = mc.level;
@@ -309,41 +274,4 @@ public class AutoCacheNearbyContainersFeature {
         return best;
     }
 
-    /**
-     * @return 解析成方块实例的白名单，只在配置列表变化时重建。
-     *
-     * <p>做法是把方块注册表走一遍、留下 id 在列表里的项。这样可以绕开 {@code Registry.get(id)}
-     * 返回类型的版本差异——它在部分支持版本上是 {@code Optional<Block>}，在另一些上是 Holder。
-     */
-    private static Set<Block> whitelistBlocks() {
-        List<String> configured = Configs.CacheNearbySettings.CONTAINER_WHITELIST.getStrings();
-        if (configured.equals(whitelistSource)) {
-            return whitelistBlocks;
-        }
-
-        whitelistSource = List.copyOf(configured);
-        Set<String> ids = new HashSet<>(whitelistSource);
-        Set<Block> resolved = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Block block : BuiltInRegistries.BLOCK) {
-            if (ids.contains(BuiltInRegistries.BLOCK.getKey(block).toString())) {
-                resolved.add(block);
-            }
-        }
-        whitelistBlocks = resolved;
-        return whitelistBlocks;
-    }
-
-    /** 供「缓存投影选区容器」共用同一份白名单，避免它自己再解析一遍配置。 */
-    static Set<Block> whitelistedBlocks() {
-        return whitelistBlocks();
-    }
-
-    private static void openContainer(Minecraft mc, BlockPos target) {
-        if (mc.player == null || mc.gameMode == null) return;
-        BlockInteraction.useNearestFace(mc, target);
-    }
-
-    private static void closeGuiIfOpen(Minecraft mc) {
-        ContainerMenus.close(mc);
-    }
 }

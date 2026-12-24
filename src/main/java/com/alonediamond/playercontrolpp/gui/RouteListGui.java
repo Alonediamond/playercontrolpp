@@ -1,17 +1,6 @@
 package com.alonediamond.playercontrolpp.gui;
 
-//#if MC < 12110
-//$$ import com.mojang.blaze3d.platform.InputConstants;
-//#endif
-
-//#if MC >= 12110
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-//#endif
-
 import com.alonediamond.playercontrolpp.compat.DrawCtx;
-import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.route.Route;
 import com.alonediamond.playercontrolpp.route.RouteManager;
 import com.alonediamond.playercontrolpp.route.RouteNode;
@@ -19,11 +8,6 @@ import com.alonediamond.playercontrolpp.route.RouteNode;
 import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-//#if MC >= 260000
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-//#else
-//$$ import net.minecraft.client.gui.GuiGraphics;
-//#endif
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -32,22 +16,17 @@ import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.List;
 
-public class RouteListGui extends Screen {
+public class RouteListGui extends ListEditorScreen {
 
-    private static final int TOP = 40;
-    private static final int LEFT_X = 10;
     private static final int LEFT_W = 180;
     private static final int RIGHT_X = 200;
-    private static final int LEFT_ITEM_H = 20;
     private static final int WPT_ROW_H = 24;
     // 导航点输入框布局：只有 X 和 Z（Y 忽略）
     private static final int FIELD_X = RIGHT_X + 50;
     private static final int FIELD_W = 62;
     private static final int FIELD_GAP = 12;
 
-    private final Screen parent;
     private Route selectedRoute;
-    private int leftScroll;
     private int rightScroll;
 
     private EditBox nameField;
@@ -56,30 +35,23 @@ public class RouteListGui extends Screen {
     private EditBox loopField;
     private EditBox layerIncField;
     private boolean dirty;
-    private final List<WptHitArea> wptHitAreas = new ArrayList<>();
+    private final List<ButtonArea> routeButtons = new ArrayList<>();
 
     public RouteListGui(Screen parent) {
-        super(Component.nullToEmpty("Route Flow System"));
-        this.parent = parent;
+        super(parent, Component.nullToEmpty("Route Flow System"), LEFT_W);
     }
 
     @Override
     public void onClose() {
         if (dirty) RouteManager.getInstance().saveRoutes();
-        if (parent != null) {
-            ScreenCompat.setScreen(Minecraft.getInstance(), parent);
-        } else {
-            super.onClose();
-        }
+        super.onClose();
     }
 
     @Override
     protected void init() {
         super.init();
-        this.leftScroll = 0;
         this.rightScroll = 0;
         this.waypointFields.clear();
-        this.wptHitAreas.clear();
 
         // 左侧面板：增删
         this.addRenderableWidget(Button.builder(
@@ -156,6 +128,7 @@ public class RouteListGui extends Screen {
     // --- Waypoint management ---
 
     private void rebuildWaypointFields() {
+        routeButtons.clear();
         for (WaypointFields wf : waypointFields) {
             for (EditBox tf : wf.fields) this.removeWidget(tf);
         }
@@ -168,16 +141,6 @@ public class RouteListGui extends Screen {
         WaypointFields wf = new WaypointFields(index);
         waypointFields.add(index, wf);
         for (EditBox tf : wf.fields) this.addWidget(tf);
-    }
-
-    private void rebuildAllWaypointRows() {
-        for (WaypointFields wf : waypointFields) {
-            for (EditBox tf : wf.fields) this.removeWidget(tf);
-        }
-        waypointFields.clear();
-        if (selectedRoute != null) {
-            for (int i = 0; i < selectedRoute.getNodeCount(); i++) addWaypointRow(i);
-        }
     }
 
     private void refreshFieldValues() {
@@ -215,57 +178,13 @@ public class RouteListGui extends Screen {
 
     // --- Render ---
 
-    //#if MC >= 260000
     @Override
-    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
-        renderDimBackground(new DrawCtx(context));
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(context, mouseX, mouseY, delta);
-        renderContent(new DrawCtx(context), mouseX, mouseY, delta);
-    }
-    //#else
-    //$$ @Override
-    //$$ public void renderBackground(GuiGraphics context, int mouseX, int mouseY, float delta) {
-    //$$     renderDimBackground(new DrawCtx(context));
-    //$$ }
-    //$$
-    //$$ @Override
-    //$$ public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
-    //$$     super.render(context, mouseX, mouseY, delta);
-    //$$     renderContent(new DrawCtx(context), mouseX, mouseY, delta);
-    //$$ }
-    //#endif
-
-    /** 避开 1.21.10 的二次模糊崩溃——改为画一层简单的深色背景 */
-    private void renderDimBackground(DrawCtx context) {
-        context.fill(0, 0, this.width, this.height, 0x80000000);
-    }
-
-    private void renderContent(DrawCtx context, int mouseX, int mouseY, float delta) {
+    protected void renderContent(DrawCtx context, int mouseX, int mouseY, float delta) {
         context.centeredText(font,
                 Component.nullToEmpty(StringUtils.translate("playercontrolpp.gui.route.title")),
                 this.width / 2, 12, 0xFFFFFFFF);
 
-        // --- Left panel ---
-        List<Route> routes = RouteManager.getInstance().getRoutes();
-        int listTop = TOP + 30;
-        int maxLeftVisible = (this.height - listTop - 10) / LEFT_ITEM_H;
-        if (leftScroll < 0) leftScroll = 0;
-
-        context.fill(LEFT_X, listTop, LEFT_X + LEFT_W, listTop + maxLeftVisible * LEFT_ITEM_H, 0x20FFFFFF);
-
-        for (int i = leftScroll; i < Math.min(routes.size(), leftScroll + maxLeftVisible); i++) {
-            int y = listTop + (i - leftScroll) * LEFT_ITEM_H;
-            Route route = routes.get(i);
-            boolean isSelected = route == selectedRoute;
-            int bg = isSelected ? 0x40FFFFFF : 0x0;
-            int color = isSelected ? 0xFF55FF55 : 0xFFCCCCCC;
-            context.fill(LEFT_X + 1, y, LEFT_X + LEFT_W - 1, y + LEFT_ITEM_H - 1, bg);
-            context.text(font, Component.nullToEmpty(route.getName()), LEFT_X + 4, y + 5, color,true);
-        }
+        drawList(context, RouteManager.getInstance().getRoutes(), selectedRoute, Route::getName);
 
         // --- Right panel ---
         if (selectedRoute == null) {
@@ -292,14 +211,18 @@ public class RouteListGui extends Screen {
         context.renderWidget(nameField, mouseX, mouseY, delta);
         ry += 26;
 
-        // Waypoints header
+        routeButtons.clear();
+        ry = renderWaypoints(context, mouseX, mouseY, delta, ry);
+        renderSettings(context, mouseX, mouseY, delta, ry);
+    }
+
+    private int renderWaypoints(DrawCtx context, int mouseX, int mouseY, float delta, int ry) {
         context.text(font,
                 Component.nullToEmpty("-- " + StringUtils.translate("playercontrolpp.gui.route.waypoints") + " --"),
                 RIGHT_X + 10, ry + 2, 0xFFAAAAAA,true);
         ry += 18;
 
         // 导航点各行（只有 X + Z，没有 Y）
-        wptHitAreas.clear();
         List<RouteNode> nodes = selectedRoute.getNodes();
         int xFieldX = FIELD_X;
         int zFieldX = FIELD_X + FIELD_W + FIELD_GAP;
@@ -331,48 +254,36 @@ public class RouteListGui extends Screen {
                 context.renderWidget(tf, mouseX, mouseY, delta);
             }
 
-            // [Set] button (i18n)
+            int index = i;
             String setLabel = "[" + StringUtils.translate("playercontrolpp.gui.route.set_current") + "]";
-            int setBtnX = zFieldX + FIELD_W + 8;
-            int setBtnW = font.width(setLabel);
-            int setColor = 0xFF55FFFF;
-            if (mouseX >= setBtnX && mouseX <= setBtnX + setBtnW
-                    && mouseY >= ry && mouseY <= ry + WPT_ROW_H) {
-                setColor = 0xFFFFFF55;
-            }
-            context.text(font, Component.nullToEmpty(setLabel), setBtnX, ry + 4, setColor,true);
+            int setX = zFieldX + FIELD_W + 8;
+            ButtonArea set = new ButtonArea(setX, ry, font.width(setLabel), WPT_ROW_H, () -> setWaypoint(index));
+            routeButtons.add(set);
+            context.text(font, Component.nullToEmpty(setLabel), setX, ry + 4,
+                    set.contains(mouseX, mouseY) ? 0xFFFFFF55 : 0xFF55FFFF, true);
 
-            // [X] 按钮（仅中间导航点有）
-            int xBtnX = setBtnX + setBtnW + 8;
-            int xBtnW = 0;
             if (i > 0 && i < nodes.size() - 1) {
-                xBtnW = font.width("[X]");
-                int xColor = 0xFFFF5555;
-                if (mouseX >= xBtnX && mouseX <= xBtnX + xBtnW
-                        && mouseY >= ry && mouseY <= ry + WPT_ROW_H) {
-                    xColor = 0xFFFFFF55;
-                }
-                context.text(font, Component.nullToEmpty("[X]"), xBtnX, ry + 4, xColor,true);
+                int deleteX = setX + set.width() + 8;
+                ButtonArea delete = new ButtonArea(deleteX, ry, font.width("[X]"), WPT_ROW_H,
+                        () -> removeWaypoint(index));
+                routeButtons.add(delete);
+                context.text(font, Component.nullToEmpty("[X]"), deleteX, ry + 4,
+                        delete.contains(mouseX, mouseY) ? 0xFFFFFF55 : 0xFFFF5555, true);
             }
-
-            wptHitAreas.add(new WptHitArea(ry, setBtnX, setBtnW, xBtnX, xBtnW, i));
             ry += WPT_ROW_H;
         }
 
         // [+ 添加节点] 按钮
         String addLabel = "[+ " + StringUtils.translate("playercontrolpp.gui.route.add_node") + "]";
-        int addBtnW = font.width(addLabel);
-        int addBtnX = zFieldX + FIELD_W + 10;
-        int addBtnY = ry + 2;
-        int addColor = 0xFF55FF55;
-        if (mouseX >= addBtnX && mouseX <= addBtnX + addBtnW
-                && mouseY >= addBtnY - 2 && mouseY <= addBtnY + 14) {
-            addColor = 0xFFFFFF55;
-        }
-        context.text(font, Component.nullToEmpty(addLabel), addBtnX, addBtnY, addColor,true);
-        wptHitAreas.add(new WptHitArea(addBtnX, addBtnY, addBtnW, -1, 0, 0, -1));
-        ry += 22;
+        int addX = zFieldX + FIELD_W + 10;
+        ButtonArea add = new ButtonArea(addX, ry, font.width(addLabel), 16, this::addWaypointAtEnd);
+        routeButtons.add(add);
+        context.text(font, Component.nullToEmpty(addLabel), addX, ry + 2,
+                add.contains(mouseX, mouseY) ? 0xFFFFFF55 : 0xFF55FF55, true);
+        return ry + 22;
+    }
 
+    private void renderSettings(DrawCtx context, int mouseX, int mouseY, float delta, int ry) {
         // 设置第 1 行：到达半径 + 循环次数
         context.text(font,
                 Component.nullToEmpty(StringUtils.translate("playercontrolpp.gui.route.arrival_radius") + ":"),
@@ -401,29 +312,10 @@ public class RouteListGui extends Screen {
             ry += 24;
         }
 
-        // 设置第 3 行：疾跑 + 图层控制开关
-        int toggleY = ry + 4;
-
-        String sprintLabel = "[" + StringUtils.translate("playercontrolpp.gui.route.sprint") + ": "
-                + (selectedRoute.isSprintEnabled()
-                    ? StringUtils.translate("playercontrolpp.gui.route.on")
-                    : StringUtils.translate("playercontrolpp.gui.route.off")) + "]";
-        int sprintW = font.width(sprintLabel);
-        int sprintColor = selectedRoute.isSprintEnabled() ? 0xFF55FF55 : 0xFF888888;
-        context.text(font, Component.nullToEmpty(sprintLabel), RIGHT_X, toggleY, sprintColor,true);
-
-        String lcLabel = "[" + StringUtils.translate("playercontrolpp.gui.route.layerctrl") + ": "
-                + (selectedRoute.isLayerControlEnabled()
-                    ? StringUtils.translate("playercontrolpp.gui.route.on")
-                    : StringUtils.translate("playercontrolpp.gui.route.off")) + "]";
-        int lcW = font.width(lcLabel);
-        int lcX = RIGHT_X + sprintW + 20;
-        int lcColor = selectedRoute.isLayerControlEnabled() ? 0xFF55FF55 : 0xFF888888;
-        context.text(font, Component.nullToEmpty(lcLabel), lcX, toggleY, lcColor,true);
-
-        // 录制开关的点击区域
-        wptHitAreas.add(new WptHitArea(ry, RIGHT_X, sprintW, lcX, lcW, -2));
-
+        int sprintWidth = drawToggle(context, "sprint", RIGHT_X, ry, selectedRoute.isSprintEnabled(),
+                this::toggleSprint);
+        drawToggle(context, "layerctrl", RIGHT_X + sprintWidth + 20, ry, selectedRoute.isLayerControlEnabled(),
+                this::toggleLayerControl);
         ry += 24;
 
         if (!selectedRoute.getDimensionId().isEmpty()) {
@@ -433,90 +325,58 @@ public class RouteListGui extends Screen {
         }
     }
 
-    // --- Mouse ---
-
-    //#if MC >= 12110
-    @Override
-    public boolean mouseClicked(MouseButtonEvent click, boolean isDragging) {
-        if (handleClick(click.x(), click.y(), click.button())) return true;
-        return super.mouseClicked(click, isDragging);
+    private int drawToggle(DrawCtx context, String name, int x, int y, boolean enabled, Runnable toggle) {
+        String state = StringUtils.translate(enabled ? "playercontrolpp.gui.route.on" : "playercontrolpp.gui.route.off");
+        String label = "[" + StringUtils.translate("playercontrolpp.gui.route." + name) + ": " + state + "]";
+        int width = font.width(label);
+        context.text(font, Component.nullToEmpty(label), x, y + 4, enabled ? 0xFF55FF55 : 0xFF888888, true);
+        routeButtons.add(new ButtonArea(x, y, width, WPT_ROW_H, toggle));
+        return width;
     }
-    //#else
-    //$$ @Override
-    //$$ public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //$$     if (handleClick(mouseX, mouseY, button)) return true;
-    //$$     return super.mouseClicked(mouseX, mouseY, button);
-    //$$ }
-    //#endif
 
-    /** 版本无关的点击处理。@return 点击被消费时返回 {@code true}。 */
-    private boolean handleClick(double mouseX, double mouseY, int button) {
+    @Override
+    protected boolean handleClick(double mouseX, double mouseY) {
         List<Route> routes = RouteManager.getInstance().getRoutes();
-        int listTop = TOP + 30;
-        int maxLeftVisible = (this.height - listTop - 10) / LEFT_ITEM_H;
+        int index = listIndexAt(mouseX, mouseY, routes.size());
+        if (index >= 0) {
+            selectedRoute = routes.get(index);
+            rebuildWaypointFields();
+            refreshFieldValues();
+            return true;
+        }
 
-        for (int i = leftScroll; i < Math.min(routes.size(), leftScroll + maxLeftVisible); i++) {
-            int y = listTop + (i - leftScroll) * LEFT_ITEM_H;
-            if (mouseX >= LEFT_X && mouseX <= LEFT_X + LEFT_W
-                    && mouseY >= y && mouseY <= y + LEFT_ITEM_H) {
-                selectedRoute = routes.get(i);
-                rebuildWaypointFields();
-                refreshFieldValues();
+        if (selectedRoute == null) return false;
+        for (ButtonArea button : routeButtons) {
+            if (button.contains(mouseX, mouseY)) {
+                button.onClick().run();
                 return true;
             }
         }
-
-        if (selectedRoute != null) {
-            for (WptHitArea area : wptHitAreas) {
-                // 疾跑 / 图层控制开关（nodeIndex == -2）
-                if (area.nodeIndex == -2) {
-                    if (mouseX >= area.setBtnX && mouseX <= area.setBtnX + area.setBtnW
-                            && mouseY >= area.y && mouseY <= area.y + WPT_ROW_H) {
-                        selectedRoute.setSprintEnabled(!selectedRoute.isSprintEnabled());
-                        dirty = true;
-                        return true;
-                    }
-                    if (area.xBtnW > 0 && mouseX >= area.xBtnX && mouseX <= area.xBtnX + area.xBtnW
-                            && mouseY >= area.y && mouseY <= area.y + WPT_ROW_H) {
-                        selectedRoute.setLayerControlEnabled(!selectedRoute.isLayerControlEnabled());
-                        dirty = true;
-                        refreshFieldValues();
-                        return true;
-                    }
-                    continue;
-                }
-                if (area.isAddButton) {
-                    if (mouseX >= area.setBtnX && mouseX <= area.setBtnX + area.setBtnW
-                            && mouseY >= area.y - 2 && mouseY <= area.y + 14) {
-                        addWaypointAtEnd();
-                        return true;
-                    }
-                } else {
-                    if (mouseX >= area.setBtnX && mouseX <= area.setBtnX + area.setBtnW
-                            && mouseY >= area.y && mouseY <= area.y + WPT_ROW_H) {
-                        Minecraft client = Minecraft.getInstance();
-                        LocalPlayer player = client.player;
-                        if (player != null) {
-                            RouteNode node = selectedRoute.getNode(area.nodeIndex);
-                            node.x = player.getX();
-                            node.y = player.getY();
-                            node.z = player.getZ();
-                            selectedRoute.setDimension(client.level.dimension());
-                            dirty = true;
-                            refreshFieldValues();
-                        }
-                        return true;
-                    }
-                    if (area.xBtnW > 0
-                            && mouseX >= area.xBtnX && mouseX <= area.xBtnX + area.xBtnW
-                            && mouseY >= area.y && mouseY <= area.y + WPT_ROW_H) {
-                        removeWaypoint(area.nodeIndex);
-                        return true;
-                    }
-                }
-            }
-        }
         return false;
+    }
+
+    private void toggleSprint() {
+        selectedRoute.setSprintEnabled(!selectedRoute.isSprintEnabled());
+        dirty = true;
+    }
+
+    private void toggleLayerControl() {
+        selectedRoute.setLayerControlEnabled(!selectedRoute.isLayerControlEnabled());
+        dirty = true;
+        refreshFieldValues();
+    }
+
+    private void setWaypoint(int index) {
+        Minecraft client = Minecraft.getInstance();
+        LocalPlayer player = client.player;
+        if (player == null || client.level == null) return;
+        RouteNode node = selectedRoute.getNode(index);
+        node.x = player.getX();
+        node.y = player.getY();
+        node.z = player.getZ();
+        selectedRoute.setDimension(client.level.dimension());
+        dirty = true;
+        refreshFieldValues();
     }
 
     /** 在终点前插入一个导航点，位置取最后一段的中点。 */
@@ -534,7 +394,7 @@ public class RouteListGui extends Screen {
         }
         if (!selectedRoute.insertNode(insertIdx, newNode)) return;
         dirty = true;
-        rebuildAllWaypointRows();
+        rebuildWaypointFields();
         refreshFieldValues();
     }
 
@@ -544,7 +404,7 @@ public class RouteListGui extends Screen {
         if (index <= 0 || index >= selectedRoute.getNodeCount() - 1) return;
         if (!selectedRoute.removeNode(index)) return;
         dirty = true;
-        rebuildAllWaypointRows();
+        rebuildWaypointFields();
         refreshFieldValues();
     }
 
@@ -554,22 +414,15 @@ public class RouteListGui extends Screen {
             int maxScroll = Math.max(0, getRightContentHeight() - (this.height - TOP - 10));
             rightScroll = Math.max(0, Math.min(rightScroll - (int) vAmount * 20, maxScroll));
         } else {
-            List<Route> routes = RouteManager.getInstance().getRoutes();
-            int listTop = TOP + 30;
-            int maxVisible = (this.height - listTop - 10) / LEFT_ITEM_H;
-            int maxScroll = Math.max(0, routes.size() - maxVisible);
-            leftScroll = Math.max(0, Math.min(leftScroll - (int) vAmount, maxScroll));
+            scrollList(vAmount, RouteManager.getInstance().getRoutes().size());
         }
         return true;
     }
 
     // --- Keyboard ---
 
-    /**
-     * @return 当前获得焦点的输入框，检查顺序与早先那串逐字段 {@code isFocused()} 一致；
-     *         没有焦点则 {@code null}。
-     */
-    private EditBox focusedField() {
+    @Override
+    protected EditBox focusedField() {
         if (nameField.isFocused()) return nameField;
         if (radiusField.isFocused()) return radiusField;
         if (loopField.isFocused()) return loopField;
@@ -582,56 +435,11 @@ public class RouteListGui extends Screen {
         return null;
     }
 
-    //#if MC >= 12110
-    @Override
-    public boolean charTyped(CharacterEvent input) {
-        EditBox focused = focusedField();
-        return focused != null ? focused.charTyped(input) : super.charTyped(input);
-    }
-
-    @Override
-    public boolean keyPressed(KeyEvent input) {
-        EditBox focused = focusedField();
-        if (input.isEscape() && focused == null) {
-            onClose();
-            return true;
-        }
-        return focused != null ? focused.keyPressed(input) : super.keyPressed(input);
-    }
-    //#else
-    //$$ @Override
-    //$$ public boolean charTyped(char chr, int modifiers) {
-    //$$     EditBox focused = focusedField();
-    //$$     return focused != null ? focused.charTyped(chr, modifiers) : super.charTyped(chr, modifiers);
-    //$$ }
-    //$$
-    //$$ @Override
-    //$$ public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //$$     EditBox focused = focusedField();
-    //$$     if (keyCode == InputConstants.KEY_ESCAPE && focused == null) {
-    //$$         onClose();
-    //$$         return true;
-    //$$     }
-    //$$     return focused != null
-    //$$             ? focused.keyPressed(keyCode, scanCode, modifiers)
-    //$$             : super.keyPressed(keyCode, scanCode, modifiers);
-    //$$ }
-    //#endif
-
     // --- Helpers ---
 
-    private static class WptHitArea {
-        final int y, setBtnX, setBtnW, xBtnX, xBtnW, nodeIndex;
-        final boolean isAddButton;
-        WptHitArea(int y, int setBtnX, int setBtnW, int xBtnX, int xBtnW, int nodeIndex) {
-            this.y = y; this.setBtnX = setBtnX; this.setBtnW = setBtnW;
-            this.xBtnX = xBtnX; this.xBtnW = xBtnW; this.nodeIndex = nodeIndex;
-            this.isAddButton = false;
-        }
-        WptHitArea(int x, int y, int w, int nodeIndex, int a, int b, int c) {
-            this.y = y; this.setBtnX = x; this.setBtnW = w;
-            this.xBtnX = 0; this.xBtnW = 0; this.nodeIndex = -1;
-            this.isAddButton = true;
+    private record ButtonArea(int x, int y, int width, int height, Runnable onClick) {
+        boolean contains(double mouseX, double mouseY) {
+            return mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY <= y + height;
         }
     }
 

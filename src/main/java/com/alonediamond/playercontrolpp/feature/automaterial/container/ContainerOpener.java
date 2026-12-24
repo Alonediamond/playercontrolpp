@@ -51,10 +51,10 @@ public final class ContainerOpener {
         // 上一次尝试的回退路径按下的键现在已经过期了。
         releaseKeys();
 
-        boolean bound = ctx.boundLooseSource() != null;
+        boolean bound = ctx.looseAcquisition() != null;
         // 六邻回退与已排队的目标也要按最新标记复查。归还借盒不取物，可原路归还。
         if ((ctx.mixedBoxReturnSlot < 0 && GatherMarks.excluded(ctx, target))
-                || (bound && !ctx.beginBoundLooseOpen(target))) {
+                || (bound && !ctx.looseAcquisition().beginOpen(ctx.client, target))) {
             ctx.transferCooldown = 1;
             ctx.containerJustOpened = true;
             return;
@@ -83,36 +83,36 @@ public final class ContainerOpener {
     /**
      * 开容器冷却结束时运行：容器界面出现了吗？里面有我们还需要的东西吗？
      */
-    public void checkOpenResult(GatherContext ctx, AutoMaterialGatherer tsm, BaritonePathingController pathing) {
+    public void checkOpenResult(GatherContext ctx, AutoMaterialGatherer gatherer, BaritonePathingController pathing) {
         Minecraft mc = ctx.client;
 
         // 点击已经有了结果（成或不成），两种情况都不再按住右键。
         releaseKeys();
 
         if (ContainerMenus.isOpen(mc) && !BlockInteraction.lastUseWas(ctx.currentContainerTarget)) {
-            tsm.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
+            gatherer.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
             return;
         }
         if (ctx.mixedBoxReturnSlot < 0 && GatherMarks.excluded(ctx, ctx.currentContainerTarget)) {
             ContainerMenus.close(mc);
             ctx.exhaustedPositions.add(ctx.currentContainerTarget);
-            tsm.setState(State.VERIFYING);
+            gatherer.setState(State.VERIFYING);
             return;
         }
-        if (ctx.boundLooseSource() != null) {
-            checkBoundOpenResult(ctx, tsm);
+        if (ctx.looseAcquisition() != null) {
+            checkBoundOpenResult(ctx, gatherer);
             return;
         }
         // 归还借盒时跳过取料判断，沿用归还流程的重试规则。
         if (ctx.mixedBoxReturnSlot >= 0) {
-            MixedBoxReturn.opened(ctx, tsm, this);
+            MixedBoxReturn.opened(ctx, gatherer, this);
             return;
         }
 
         if (ContainerMenus.isOpen(mc) && ScreenCompat.getScreen(mc) instanceof AbstractContainerScreen<?>) {
             if (containerHasAnyMissingItem(ctx)) {
                 ctx.sourceMenu = mc.player.containerMenu;
-                tsm.setState(State.TRANSFERRING_ITEM);
+                gatherer.setState(State.TRANSFERRING_ITEM);
                 ctx.transferCooldown = 4;
                 ctx.openAttemptCount = 0;
             } else {
@@ -120,26 +120,27 @@ public final class ContainerOpener {
                 // 关箱后等多久再继续由配置决定：延迟高的服务器上太快去开下一个箱子会被丢包。
                 ctx.transferCooldown = Configs.BaritoneSettings
                         .CONTAINER_CLOSE_DELAY.getIntegerValue();
-                retryAdjacentOrFail(ctx, tsm, pathing);
+                retryAdjacentOrFail(ctx, gatherer, pathing);
             }
         } else {
             ctx.openAttemptCount++;
             if (ctx.openAttemptCount < MAX_OPEN_ATTEMPTS) {
                 openContainerWithRetry(ctx.currentContainerTarget, ctx.openAttemptCount, ctx);
             } else {
-                retryAdjacentOrFail(ctx, tsm, pathing);
+                retryAdjacentOrFail(ctx, gatherer, pathing);
             }
         }
     }
 
     private void checkBoundOpenResult(GatherContext ctx, AutoMaterialGatherer task) {
-        if (!ctx.isBoundLooseBlockCurrent()) {
+        LooseAcquisition acquisition = ctx.looseAcquisition();
+        if (!acquisition.blockCurrent(ctx.client, ctx.currentContainerTarget)) {
             finishBoundVisit(ctx, task);
             return;
         }
         AbstractContainerMenu menu = ctx.client.player.containerMenu;
         if (menu instanceof ChestMenu chest && (chest.getRowCount() == 3 || chest.getRowCount() == 6)) {
-            ctx.acceptBoundLooseMenu(menu);
+            acquisition.acceptMenu(menu);
             if (containerHasAnyMissingItem(ctx)) {
                 task.setState(State.TRANSFERRING_ITEM);
                 ctx.transferCooldown = 4;
@@ -147,15 +148,15 @@ public final class ContainerOpener {
                 return;
             }
         } else if (menu == ctx.client.player.inventoryMenu && ++ctx.openAttemptCount < MAX_OPEN_ATTEMPTS) {
-            openContainerWithRetry(ctx.boundLooseSource(), ctx.openAttemptCount, ctx);
+            openContainerWithRetry(acquisition.source(), ctx.openAttemptCount, ctx);
             return;
         }
         finishBoundVisit(ctx, task);
     }
 
     static void finishBoundVisit(GatherContext ctx, AutoMaterialGatherer task) {
-        ctx.exhaustedPositions.add(ctx.boundLooseSource());
-        if (ctx.ownsBoundLooseMenu(ctx.client.player.containerMenu)) {
+        ctx.exhaustedPositions.add(ctx.looseAcquisition().source());
+        if (ctx.looseAcquisition().ownsMenu(ctx.client.player.containerMenu)) {
             ctx.client.player.closeContainer();
             ctx.transferCooldown = Configs.BaritoneSettings.CONTAINER_CLOSE_DELAY.getIntegerValue();
         }
@@ -163,7 +164,7 @@ public final class ContainerOpener {
     }
 
     /** 当前目标打不开、或打开了但没有有用的东西时调用。 */
-    public void retryAdjacentOrFail(GatherContext ctx, AutoMaterialGatherer tsm,
+    public void retryAdjacentOrFail(GatherContext ctx, AutoMaterialGatherer gatherer,
                                      BaritonePathingController pathing) {
         if (ctx.adjacentContainerTargets == null) {
             // 记住原目标：接下来 openContainerAt() 会把 currentContainerTarget 换成每一个邻居，
@@ -199,12 +200,12 @@ public final class ContainerOpener {
             ctx.chestRetryCount = 0;
             ctx.currentPosIndex++;
             if (ctx.currentPosIndex >= ctx.foundPositions.size()) {
-                tsm.onCurrentTargetUnavailable();
+                gatherer.onCurrentTargetUnavailable();
             } else {
-                pathing.navigateTo(ctx.foundPositions.get(ctx.currentPosIndex), ctx, tsm, this);
+                pathing.navigateTo(ctx.foundPositions.get(ctx.currentPosIndex), ctx, gatherer, this);
             }
         } else {
-            tsm.setState(State.SEARCHING);
+            gatherer.setState(State.SEARCHING);
         }
     }
 

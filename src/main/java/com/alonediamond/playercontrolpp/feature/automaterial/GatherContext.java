@@ -4,22 +4,19 @@ import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialIt
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialRequirements;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialTarget;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RemainderStock;
-import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
+import com.alonediamond.playercontrolpp.feature.automaterial.container.LooseAcquisition;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.DeliveryLedger;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.Block;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,11 +31,12 @@ public final class GatherContext {
     public ItemStack mixedBoxIdentity = ItemStack.EMPTY;
     public boolean storageAfterExtraction;
 
-    /** 借来的杂盒只把已取出的散装计入备货，盒内余额不能冒充自己的库存。 */
-    public int countHeld(Item item) {
+    /** 已抵扣清单的总量包含交付记录。工作站实际投料仍以背包散装为准。 */
+    public int countAccounted(Item item) {
         return delivery.accounted(item, countCarried(item));
     }
 
+    /** 借来的杂盒只把已取出的散装计入备货，盒内余额不能冒充自己的库存。 */
     public int countCarried(Item item) {
         int count = ItemUtil.countEverywhere(client.player, item);
         for (int slot : extractionBoxSlots) {
@@ -57,21 +55,6 @@ public final class GatherContext {
     public RemainderStock remainderStock;
     private MaterialTarget target;
     private LooseAcquisition looseAcquisition;
-
-    private record LooseQuota(int target, int remaining) {}
-
-    private static final class LooseAcquisition {
-        final BlockPos source;
-        final ClientLevel level;
-        final Map<Item, LooseQuota> quotas = new LinkedHashMap<>();
-        Block block;
-        AbstractContainerMenu menu;
-
-        LooseAcquisition(BlockPos source, ClientLevel level) {
-            this.source = source.immutable();
-            this.level = level;
-        }
-    }
 
     // 箱子搜索数据
     public final List<BlockPos> foundPositions = new ArrayList<>();
@@ -148,70 +131,32 @@ public final class GatherContext {
         target = new MaterialTarget(item, neededTotal);
     }
 
+    /** 只在换目标或新一轮派发时清空失败位置。同一目标重新查缓存时仍须跳过已试过的箱子。 */
+    public void resetTargetSearch() {
+        currentPosIndex = 0;
+        chestRetryCount = 0;
+        foundPositions.clear();
+        exhaustedPositions.clear();
+    }
+
     /** 固定来源各物品分别计算散装目标和点击额度，顶层备货目标无需切换。 */
     public void bindLooseAcquisition(BlockPos source, Map<Item, Integer> amounts) {
-        looseAcquisition = new LooseAcquisition(source, client.level);
-        amounts.forEach((item, amount) -> {
-            int held = ItemUtil.countPlainLoose(client.player, item);
-            looseAcquisition.quotas.put(item, new LooseQuota(held + amount, amount));
-        });
+        looseAcquisition = new LooseAcquisition(client.level, source, amounts,
+                item -> ItemUtil.countPlainLoose(client.player, item));
     }
 
     public void clearLooseAcquisition() {
         looseAcquisition = null;
     }
 
-    public BlockPos boundLooseSource() {
-        return looseAcquisition == null ? null : looseAcquisition.source;
+    /** 只有求解器派发的取料步骤绑定货源。普通找箱、借盒和交付均不持有这份额度。 */
+    public LooseAcquisition looseAcquisition() {
+        return looseAcquisition;
     }
 
     public boolean isTargetSatisfied() {
-        if (looseAcquisition == null) return target != null && countHeld(targetItem()) >= targetTotal();
-        for (Map.Entry<Item, LooseQuota> entry : looseAcquisition.quotas.entrySet()) {
-            if (ItemUtil.countPlainLoose(client.player, entry.getKey()) < entry.getValue().target()) return false;
-        }
-        return true;
-    }
-
-    public Map<Item, Integer> boundLooseGaps() {
-        Map<Item, Integer> gaps = new LinkedHashMap<>();
-        looseAcquisition.quotas.forEach((item, quota) -> {
-            int gap = quota.target() - ItemUtil.countPlainLoose(client.player, item);
-            int allowed = Math.min(quota.remaining(), gap);
-            if (allowed > 0) gaps.put(item, allowed);
-        });
-        return gaps;
-    }
-
-    /** 先扣点击上限，预测未生效或玩家移走散装时也不会再从箱里拿超。 */
-    public void spendBoundLooseQuota(Item item, int amount) {
-        looseAcquisition.quotas.computeIfPresent(item,
-                (key, quota) -> new LooseQuota(quota.target(), quota.remaining() - amount));
-    }
-
-    public boolean beginBoundLooseOpen(BlockPos position) {
-        looseAcquisition.menu = null;
-        looseAcquisition.block = null;
-        if (client.level != looseAcquisition.level || !looseAcquisition.source.equals(position)
-                || ContainerMenus.isOpen(client) || client.player.isSecondaryUseActive()) return false;
-        Block block = client.level.getBlockState(position).getBlock();
-        if (!ContainerMenus.isPlainStorageBlock(block)) return false;
-        looseAcquisition.block = block;
-        return true;
-    }
-
-    public boolean isBoundLooseBlockCurrent() {
-        return looseAcquisition.block != null && client.level == looseAcquisition.level
-                && looseAcquisition.source.equals(currentContainerTarget)
-                && client.level.getBlockState(looseAcquisition.source).getBlock() == looseAcquisition.block;
-    }
-
-    public void acceptBoundLooseMenu(AbstractContainerMenu menu) {
-        looseAcquisition.menu = menu;
-    }
-
-    public boolean ownsBoundLooseMenu(AbstractContainerMenu menu) {
-        return looseAcquisition.menu == menu;
+        if (looseAcquisition != null) return looseAcquisition.satisfied();
+        return target != null && countAccounted(targetItem()) >= targetTotal();
     }
 
     public Item targetItem() {
@@ -235,6 +180,14 @@ public final class GatherContext {
         return requirements.targetFor(item);
     }
 
+    /** 清理归还操作本身。未确认归还的槽仍由 extractionBoxSlots 排除。 */
+    public void clearMixedBoxReturn() {
+        mixedBoxReturnSlot = -1;
+        mixedBoxReturnTarget = null;
+        mixedBoxIdentity = ItemStack.EMPTY;
+        mixedBoxOriginSlot = -1;
+    }
+
     /** 新任务清除上一轮未归还的槽位记录。新账本由调用方在确认启动后建立。 */
     public void reset() {
         extractionBoxSlots.clear();
@@ -244,24 +197,18 @@ public final class GatherContext {
     /** 换批或恢复暂停时仍排除留在原槽的借盒，避免将盒内余额当作自己的库存。 */
     public void resetBatch() {
         extractionBoxSlots.removeIf(slot -> !ItemUtil.isShulkerBox(client.player.getInventory().getItem(slot)));
-        mixedBoxOriginSlot = -1;
-        mixedBoxIdentity = ItemStack.EMPTY;
+        clearMixedBoxReturn();
         storageAfterExtraction = false;
         requirements.clear();
         remainderStock = null;
         target = null;
         clearLooseAcquisition();
 
-        foundPositions.clear();
-        currentPosIndex = 0;
-        chestRetryCount = 0;
-        mixedBoxReturnSlot = -1;
-        mixedBoxReturnTarget = null;
+        resetTargetSearch();
         mixedBoxReturnClosing = false;
         adjacentOriginTarget = null;
         extraStorableItems.clear();
         tracedItems.clear();
-        exhaustedPositions.clear();
 
         transferCooldown = 0;
         containerJustOpened = false;
@@ -270,6 +217,5 @@ public final class GatherContext {
         sourceMenu = null;
         adjacentContainerTargets = null;
         adjacentTryIndex = 0;
-
     }
 }

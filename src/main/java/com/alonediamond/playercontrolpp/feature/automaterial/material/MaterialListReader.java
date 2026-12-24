@@ -1,7 +1,7 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.material;
 
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.MaterialSource;
+import com.alonediamond.playercontrolpp.config.choice.MaterialSource;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
 

@@ -73,10 +73,10 @@ public record ManualRawMaterialPlan(List<MaterialItemEntry> materials, boolean u
         return Map.copyOf(reserves);
     }
 
-    public List<MaterialItemEntry> rawOnlyTargets(Map<Item, Integer> reserves, ToIntFunction<Item> countHeld) {
+    public List<MaterialItemEntry> rawOnlyTargets(Map<Item, Integer> reserves, ToIntFunction<Item> countAccounted) {
         Map<Item, Integer> totals = new LinkedHashMap<>(reserves);
         for (MaterialItemEntry raw : materials) {
-            int baseline = Math.max(reserves.getOrDefault(raw.item, 0), Math.max(0, countHeld.applyAsInt(raw.item)));
+            int baseline = Math.max(reserves.getOrDefault(raw.item, 0), Math.max(0, countAccounted.applyAsInt(raw.item)));
             totals.merge(raw.item, Math.addExact(baseline, raw.neededCount), Math::max);
         }
         return entries(totals);

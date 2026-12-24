@@ -12,8 +12,8 @@ import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialBatch;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialQueue;
-import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialSearch;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualPreparationMode;
+import com.alonediamond.playercontrolpp.util.PinyinTextSearch;
 
 import net.minecraft.client.Minecraft;
 //#if MC >= 260000
@@ -46,6 +46,7 @@ public final class ManualMaterialQueueGui extends Screen {
     private final Screen parent;
     private final ManualMaterialQueue queue = ManualMaterialQueue.getInstance();
     private final List<Candidate> catalog = new ArrayList<>();
+    private final PinyinTextSearch itemSearch = new PinyinTextSearch();
     private List<Candidate> results = List.of();
     private ManualMaterialBatch selectedBatch;
     private String selectedItemId;
@@ -272,7 +273,7 @@ public final class ManualMaterialQueueGui extends Screen {
         results = query.isBlank()
                 ? catalog
                 : catalog.stream()
-                        .filter(candidate -> ManualMaterialSearch.matches(query, candidate.name(), candidate.id()))
+                        .filter(candidate -> itemSearch.matches(query, candidate.name(), candidate.id()))
                         .toList();
         resultScroll = 0;
     }

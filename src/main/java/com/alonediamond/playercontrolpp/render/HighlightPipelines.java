@@ -37,6 +37,7 @@ import net.minecraft.client.renderer.BindGroupLayouts;
 
 //#if MC >= 12111
 import com.alonediamond.playercontrolpp.Playercontrolpp;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -45,17 +46,12 @@ import net.minecraft.resources.Identifier;
 //$$ import net.minecraft.client.renderer.RenderType;
 //#endif
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 /**
  * 高亮使用半透明四边形。穿墙时只画朝外的正面，避免背面重复混合导致透明度加倍。
  * 1.21.10 及以前复用原版文字背景的穿墙类型，顶点需要额外提供光照。
  * 1.21.11 起用 {@link MixinRenderTypeAccessor} 调用包内工厂，分别缓存两种深度状态。
  */
 public final class HighlightPipelines {
-    private static final Logger LOGGER = LoggerFactory.getLogger("PlayerControlpp/Highlight");
-
     private static RenderType normalType;
     private static RenderType throughWallsType;
 
@@ -83,7 +79,7 @@ public final class HighlightPipelines {
                     location.toString(),
                     RenderSetup.builder(buildPipeline(location, throughWalls)).createRenderSetup());
         } catch (Throwable t) {
-            LOGGER.warn("高亮管线 {} 创建失败，退回原版 debugQuads：{}", path, t.toString());
+            ModLog.warn("高亮管线 {} 创建失败，使用原版渲染", path, t);
             return RenderTypes.debugQuads();
         }
         //#else

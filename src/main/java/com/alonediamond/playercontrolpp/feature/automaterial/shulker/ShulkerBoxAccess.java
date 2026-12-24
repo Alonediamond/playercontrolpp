@@ -3,7 +3,7 @@ package com.alonediamond.playercontrolpp.feature.automaterial.shulker;
 import com.alonediamond.playercontrolpp.compat.InventoryCompat;
 import com.alonediamond.playercontrolpp.compat.SlotActionCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.StorageMode;
+import com.alonediamond.playercontrolpp.config.choice.StorageMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.GatherMarks;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.DeliveryLedger;
@@ -43,7 +43,8 @@ import java.util.Set;
 
 /** 潜影盒存取周期。借盒、打开、转移、回收均有独立状态和超时；归还由主流程处理。 */
 public final class ShulkerBoxAccess {
-    public enum StorageResult { ACTIVE, DONE, ABORTED, FAILED }
+    /** SKIPPED 只用于可选整理。借盒、工作站拆盒或已放置盒子时失败不能跳过。 */
+    public enum StorageResult { ACTIVE, DONE, SKIPPED, FAILED }
     /** 找不到放置位时最多侧移几次。次数多了会让玩家离原位越来越远，反而更难回到箱子边。 */
     private static final int MAX_NUDGE_ATTEMPTS = 2;
     /** 每次侧移按住方向键多少 tick（约半秒，够走一格）。 */
@@ -89,18 +90,21 @@ public final class ShulkerBoxAccess {
     private StorageResult result = StorageResult.ACTIVE;
 
     public boolean isActive() { return active; }
+
+    public String debugStatus() {
+        return "ShulkerBoxAccess=" + operation + "/" + phase + " cooldown=" + cooldownTicks;
+    }
+
     public static boolean isEnabled() { return Configs.BaritoneSettings.AUTO_STORE_TO_SHULKER.getBooleanValue(); }
     public static boolean isQuickShulkerModeEnabled() {
         return Configs.BaritoneSettings.SHULKER_STORAGE_MODE.getOptionListValue() == StorageMode.QUICKSHULKER
                 && QuickShulkerIntegration.getInstance().isLoaded();
     }
 
-    public boolean startStorage(GatherContext ctx) { return startStorage(ctx, false); }
-    public boolean startStorage(GatherContext ctx, boolean optionalStorage) {
+    public void startStorage(GatherContext ctx, boolean optionalStorage) {
         begin(ctx, Operation.STORE);
         this.optionalStorage = optionalStorage;
         phase = Phase.READY;
-        return true;
     }
 
     public boolean startContainerBoxTake(GatherContext ctx, int menuSlot, BlockPos source) {
@@ -204,7 +208,7 @@ public final class ShulkerBoxAccess {
         if (operation == Operation.STORE) boxSlot = findStorageBox(ctx, true);
         if (boxSlot < 0) {
             if (!anyItemsMoved && !optionalStorage) MessageUtil.sendActionBar(mc, "playercontrolpp.message.baritone.shulker_no_box");
-            return finish(mc, anyItemsMoved ? StorageResult.DONE : optionalStorage ? StorageResult.ABORTED : StorageResult.FAILED);
+            return finish(mc, anyItemsMoved ? StorageResult.DONE : optionalStorage ? StorageResult.SKIPPED : StorageResult.FAILED);
         }
         ItemStack box = mc.player.getInventory().getItem(boxSlot);
         if (!QuickShulkerIntegration.isOpenableShulkerBox(box)) return fail(ctx, "shulker_no_box");
@@ -444,7 +448,7 @@ public final class ShulkerBoxAccess {
     private int extractGap(GatherContext ctx, Item item) {
         if (!targets.isEmpty()) return Math.max(0, targets.getOrDefault(item, 0) - ItemUtil.countLoose(ctx.client.player, item));
         for (MaterialItemEntry entry : ctx.wantedEntries()) {
-            if (entry.item == item) return Math.max(0, entry.neededCount - ctx.countHeld(item));
+            if (entry.item == item) return Math.max(0, entry.neededCount - ctx.countAccounted(item));
         }
         return 0;
     }
@@ -559,6 +563,6 @@ public final class ShulkerBoxAccess {
         reportPlacedBox(ctx.client);
         // 放置过盒子或已经借到盒子时停机，避免失败后遗忘世界中/背包中的盒子。
         boolean maySkip = optionalStorage && !placed && returnTarget == null;
-        return finish(ctx.client, maySkip ? StorageResult.ABORTED : StorageResult.FAILED);
+        return finish(ctx.client, maySkip ? StorageResult.SKIPPED : StorageResult.FAILED);
     }
 }

@@ -1,24 +1,18 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.manual;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
+import com.alonediamond.playercontrolpp.util.LogCapture;
+import com.alonediamond.playercontrolpp.util.PinyinTextSearch;
 import com.google.gson.stream.MalformedJsonException;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
-import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
-import org.apache.logging.log4j.core.config.Property;
-import org.apache.logging.log4j.core.layout.PatternLayout;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.IdentityHashMap;
-import java.util.ArrayList;
-import java.util.List;
 
 /** 验证串行批次的新增量、失败恢复及持久化边界。 */
 public final class ManualMaterialQueueRegression {
@@ -34,11 +28,15 @@ public final class ManualMaterialQueueRegression {
         } catch (IOException e) {
             throw new AssertionError("manual queue regression IO", e);
         }
-        check(ManualMaterialSearch.matches("xmmb", "橡木木板", "minecraft:oak_planks"), "拼音首字母");
-        check(ManualMaterialSearch.matches("xiangmu", "橡木木板", "minecraft:oak_planks"), "拼音全拼");
-        check(ManualMaterialSearch.matches("oak_pla", "橡木木板", "minecraft:oak_planks"), "注册名包含搜索");
-        check(ManualMaterialSearch.matches("木板", "橡木木板", "minecraft:oak_planks"), "中文名包含搜索");
-        check(!ManualMaterialSearch.matches("dirt", "橡木木板", "minecraft:oak_planks"), "不相关词不命中");
+        PinyinTextSearch search = new PinyinTextSearch();
+        check(search.matches("huosai", "活塞", "minecraft:piston"), "活塞按全拼匹配");
+        check(search.matches("hs", "活塞", "minecraft:piston"), "活塞按首字母匹配");
+        check(search.matches("HS", "活塞", "minecraft:piston"), "首字母忽略大小写");
+        check(search.matches("xmmb", "橡木木板", "minecraft:oak_planks"), "拼音首字母");
+        check(search.matches("xiangmu", "橡木木板", "minecraft:oak_planks"), "拼音全拼");
+        check(search.matches("oak_pla", "橡木木板", "minecraft:oak_planks"), "注册名包含搜索");
+        check(search.matches("木板", "橡木木板", "minecraft:oak_planks"), "中文名包含搜索");
+        check(!search.matches("dirt", "橡木木板", "minecraft:oak_planks"), "不相关词不命中");
         return checks;
     }
 
@@ -100,10 +98,10 @@ public final class ManualMaterialQueueRegression {
             Files.writeString(file, "{broken json");
             ManualMaterialQueue corrupt = new ManualMaterialQueue(file);
             // 只捕获这个故意损坏文件的预期警告；真实运行和其他回归的异常仍正常输出。
-            try (ExpectedQueueWarning warning = new ExpectedQueueWarning()) {
+            try (LogCapture warning = new LogCapture()) {
                 check(corrupt.batches().isEmpty() && Files.exists(file.resolveSibling(file.getFileName() + ".corrupt-1")),
                         "损坏队列被隔离且不加载伪条目");
-                check(warning.isMalformedJsonWarning(), "损坏JSON记录一条可诊断的预期警告");
+                check(isMalformedJsonWarning(warning), "损坏JSON记录一条可诊断的预期警告");
             }
             check(corrupt.save(), "隔离成功后可以写入新的队列定义");
             Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".corrupt-1"));
@@ -112,42 +110,17 @@ public final class ManualMaterialQueueRegression {
         }
     }
 
-    private static final class ExpectedQueueWarning extends AbstractAppender implements AutoCloseable {
-        private final Logger logger = (Logger) LogManager.getLogger(Playercontrolpp.MOD_ID);
-        private final boolean additive = logger.isAdditive();
-        private final List<LogEvent> events = new ArrayList<>();
-
-        ExpectedQueueWarning() {
-            super("expected-queue-warning", null, PatternLayout.createDefaultLayout(), false, Property.EMPTY_ARRAY);
-            start();
-            logger.addAppender(this);
-            logger.setAdditive(false);
-        }
-
-        @Override
-        public void append(LogEvent event) {
-            events.add(event.toImmutable());
-        }
-
-        boolean isMalformedJsonWarning() {
-            if (events.size() != 1) return false;
-            LogEvent event = events.getFirst();
-            if (event.getLevel() != Level.WARN
-                    || !event.getMessage().getFormattedMessage().startsWith("Failed to read manual materials;")) {
-                return false;
-            }
-            for (Throwable cause = event.getThrown(); cause != null; cause = cause.getCause()) {
-                if (cause instanceof MalformedJsonException) return true;
-            }
+    private static boolean isMalformedJsonWarning(LogCapture capture) {
+        if (capture.events().size() != 1) return false;
+        LogEvent event = capture.events().getFirst();
+        if (event.getLevel() != Level.WARN
+                || !event.getMessage().getFormattedMessage().startsWith("Failed to read manual materials;")) {
             return false;
         }
-
-        @Override
-        public void close() {
-            logger.removeAppender(this);
-            logger.setAdditive(additive);
-            stop();
+        for (Throwable cause = event.getThrown(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof MalformedJsonException) return true;
         }
+        return false;
     }
 
     private static void check(boolean ok, String scenario) {

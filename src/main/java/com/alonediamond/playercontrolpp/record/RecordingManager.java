@@ -1,10 +1,10 @@
 package com.alonediamond.playercontrolpp.record;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.MaLiLibCompat;
 import com.alonediamond.playercontrolpp.feature.ClientFeature;
 import com.alonediamond.playercontrolpp.util.AtomicFiles;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -111,7 +111,7 @@ public class RecordingManager implements ClientFeature {
             // 不要标记为已加载：紧接着的 saveIndex() 会覆盖掉用户可能还能修的文件。
             // 改为把它挪到一边，什么都不会被静默丢掉。
             Path quarantined = AtomicFiles.quarantine(indexFile);
-            Playercontrolpp.LOGGER.warn("Failed to read the recording index; moved it to {}",
+            ModLog.warn("Failed to read the recording index; moved it to {}",
                     quarantined != null ? quarantined.getFileName() : "(move failed)", e);
             MessageUtil.sendActionBar(Minecraft.getInstance(), "playercontrolpp.message.recording.index_corrupt");
             return;
@@ -121,7 +121,7 @@ public class RecordingManager implements ClientFeature {
         parsed.removeIf(rf -> {
             boolean missing = !Files.exists(getRecordingFile(rf.getId()));
             if (missing) {
-                Playercontrolpp.LOGGER.warn("Recording {} has no data file; dropping it from the index",
+                ModLog.warn("Recording {} has no data file; dropping it from the index",
                         rf.getId());
             }
             return missing;
@@ -143,7 +143,7 @@ public class RecordingManager implements ClientFeature {
         try {
             AtomicFiles.writeString(getIndexFile(), json);
         } catch (IOException e) {
-            Playercontrolpp.LOGGER.warn("Failed to save the recording index", e);
+            ModLog.warn("Failed to save the recording index", e);
         }
     }
 
@@ -163,7 +163,7 @@ public class RecordingManager implements ClientFeature {
                 RecordingFile.write(data, file);
                 Minecraft.getInstance().execute(this::saveIndex);
             } catch (IOException e) {
-                Playercontrolpp.LOGGER.warn("Failed to save recording {}", rec.getId(), e);
+                ModLog.warn("Failed to save recording {}", rec.getId(), e);
                 Minecraft.getInstance().execute(() -> {
                     recordings.remove(rec);
                     MessageUtil.sendActionBar(Minecraft.getInstance(),
@@ -199,7 +199,7 @@ public class RecordingManager implements ClientFeature {
                 // 索引条目已经删掉了，所以这里会在磁盘上留下一个孤儿 .pcr。
                 // loadRecordings() 清不掉它（它只清另一个方向），所以日志要打得够显眼，
                 // 让「磁盘越来越满」的反馈有个说法。
-                Playercontrolpp.LOGGER.warn("Could not delete recording data file {}", file, e);
+                ModLog.warn("Could not delete recording data file {}", file, e);
             }
         });
         saveIndex();
@@ -225,13 +225,13 @@ public class RecordingManager implements ClientFeature {
 
     private RecordingFile readOrNull(Path file) {
         if (!Files.exists(file) || Files.isDirectory(file)) {
-            Playercontrolpp.LOGGER.warn("Recording data file {} is missing", file);
+            ModLog.warn("Recording data file {} is missing", file);
             return null;
         }
         try {
             return RecordingFile.readFromFile(file);
         } catch (Exception e) {
-            Playercontrolpp.LOGGER.warn("Corrupt recording data file {}", file, e);
+            ModLog.warn("Corrupt recording data file {}", file, e);
             return null;
         }
     }

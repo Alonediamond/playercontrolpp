@@ -1,11 +1,10 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.crafting;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes.Plan;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes;
 import com.alonediamond.playercontrolpp.compat.SlotActionCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.CraftStationSource;
+import com.alonediamond.playercontrolpp.config.choice.CraftStationSource;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks.Availability;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Craft;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftStationManager.Kind;
@@ -15,6 +14,7 @@ import com.alonediamond.playercontrolpp.integration.QuickShulkerIntegration;
 import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
 import com.alonediamond.playercontrolpp.interaction.WorkstationClick;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import com.alonediamond.playercontrolpp.util.PlayerUtil;
 
 import net.minecraft.client.Minecraft;
@@ -131,6 +131,11 @@ final class CraftingController {
 
     public boolean isActive() { return this.active; }
 
+    String debugStatus() {
+        return "CraftingController=" + stage + " station=" + station + " cooldown=" + cooldown
+                + " exactTakeSent=" + exactTakeSent;
+    }
+
     boolean start(Minecraft mc, WorkstationOrder order) {
         if (mc.player == null || mc.level == null || order.output() == null) return false;
         ExactPlacement placement = order.exact();
@@ -231,13 +236,13 @@ final class CraftingController {
      */
     private void doTravel(Minecraft mc) {
         if (this.stationPos == null) {
-            fail(mc, "no world workstation position");
+            fail("no world workstation position");
             return;
         }
         Availability availability = stationAvailability(mc);
         if (availability == Availability.INVALID) {
             BaritoneIntegration.getInstance().cancelPathing();
-            fail(mc, "world workstation is gone or changed at " + this.stationPos.toShortString());
+            fail("world workstation is gone or changed at " + this.stationPos.toShortString());
             return;
         }
         if (availability == Availability.VALID && canReachStation(mc)) {
@@ -251,7 +256,7 @@ final class CraftingController {
         boolean stopped = !BaritoneIntegration.getInstance().isPathing();
         if ((stopped && this.travelTicks > OPEN_WAIT_TICKS) || this.travelTicks > TRAVEL_TIMEOUT_TICKS) {
             BaritoneIntegration.getInstance().cancelPathing();
-            fail(mc, "could not reach the world workstation at " + this.stationPos.toShortString());
+            fail("could not reach the world workstation at " + this.stationPos.toShortString());
             return;
         }
         this.cooldown = 1;
@@ -261,7 +266,7 @@ final class CraftingController {
         // 仅在首次交互前清理旧容器，等待回包时不能关闭刚打开的工作站。
         if (mc.player.containerMenu != mc.player.inventoryMenu) {
             if (this.exact != null) {
-                fail(mc, "another menu was open before exact crafting");
+                fail("another menu was open before exact crafting");
                 return;
             }
             mc.player.closeContainer();
@@ -304,7 +309,7 @@ final class CraftingController {
 
         // 错误菜单不属于这次请求，不能向它摆料或带着它继续寻路。
         if (stationMenu(mc) == null) {
-            fail(mc, "unexpected menu while opening workstation");
+            fail("unexpected menu while opening workstation");
             return;
         }
         this.openedMenu = menu;
@@ -315,7 +320,7 @@ final class CraftingController {
         boolean inventoryOpen = mc.player.containerMenu == mc.player.inventoryMenu;
         if (canRetryAtMark(this.mode, this.stationPos, inventoryOpen, mc.player.inventoryMenu.getCarried())
                 && selectWorldStation(mc)) return;
-        fail(mc, reason);
+        fail(reason);
     }
 
     /** 只在背包请求尚未获得菜单、没有待退物品时回退一次。 */
@@ -327,17 +332,17 @@ final class CraftingController {
     /** 世界坐标路径：对着工作站方块的最近面发右键。 */
     private void openWorldStation(Minecraft mc) {
         if (this.stationPos == null) {
-            fail(mc, "no world workstation position");
+            fail("no world workstation position");
             return;
         }
         if (!canReachStation(mc)) {
-            fail(mc, "world workstation out of reach");
+            fail("world workstation out of reach");
             return;
         }
 
         // 方块可能已经被拆掉或被换成别的东西：开之前确认还是同一种工作站。
         if (stationAvailability(mc) != Availability.VALID) {
-            fail(mc, "could not verify world workstation block at " + this.stationPos.toShortString());
+            fail("could not verify world workstation block at " + this.stationPos.toShortString());
             return;
         }
 
@@ -348,7 +353,7 @@ final class CraftingController {
     private void doPrepare(Minecraft mc) {
         AbstractContainerMenu menu = stationMenu(mc);
         if (menu == null) {
-            fail(mc, "workstation menu closed during preparation");
+            fail("workstation menu closed during preparation");
             return;
         }
         if (this.exact != null) {
@@ -400,7 +405,7 @@ final class CraftingController {
 
     private void prepareExact(Minecraft mc, AbstractContainerMenu menu) {
         if (menu != this.openedMenu || !menu.getCarried().isEmpty() || !exact.recipeCurrent().getAsBoolean()) {
-            fail(mc, "workstation, cursor or recipe changed during exact crafting");
+            fail("workstation, cursor or recipe changed during exact crafting");
             return;
         }
         if (this.station == Kind.STONECUTTER) {
@@ -409,7 +414,7 @@ final class CraftingController {
         }
         if (!emptyCraftGrid(menu) || outputCount.getAsInt() != lastOutputCount
                 || !exact.inputsAvailable().getAsBoolean()) {
-            fail(mc, "unexpected crafting grid or insufficient unreserved inputs");
+            fail("unexpected crafting grid or insufficient unreserved inputs");
             return;
         }
         int operations = exact.craft().operations();
@@ -421,7 +426,7 @@ final class CraftingController {
             if (recipe.isEmptySlot(index)) continue;
             int slot = gridSlotFor(index);
             if (!fillGridSlot(mc, menu, slot, recipe.ingredientsAt(index), operations)) {
-                fail(mc, "exact input missing for grid slot " + slot);
+                fail("exact input missing for grid slot " + slot);
                 return;
             }
         }
@@ -438,7 +443,7 @@ final class CraftingController {
         if (!this.manualPlaced) {
             if (!input.isEmpty() || !result.isEmpty() || outputCount.getAsInt() != lastOutputCount
                     || !exact.inputsAvailable().getAsBoolean()) {
-                fail(mc, "unexpected stonecutter input or insufficient unreserved stock");
+                fail("unexpected stonecutter input or insufficient unreserved stock");
                 return;
             }
             if (!new CraftInventory(mc.player.getInventory()::getItem).canPlace(exact.craft(), operations)) {
@@ -447,7 +452,7 @@ final class CraftingController {
             }
             // 先用一个输入确认服务端给出的选项和产量，确认前不放入该批余下的材料。
             if (!fillGridSlot(mc, menu, STONECUTTER_INPUT_SLOT, ingredient, 1)) {
-                fail(mc, "exact stonecutter input missing");
+                fail("exact stonecutter input missing");
                 return;
             }
             this.manualPlaced = true;
@@ -457,14 +462,14 @@ final class CraftingController {
         }
         int expectedAfterProbe = lastOutputCount - (this.stonecutterInput == item ? 1 : 0);
         if (!matchesExactInput(input, this.stonecutterInput, 1) || outputCount.getAsInt() != expectedAfterProbe) {
-            fail(mc, "stonecutter probe input or inventory changed");
+            fail("stonecutter probe input or inventory changed");
             return;
         }
         if (!this.placeSent) {
             int index = CraftingRecipes.exactStonecutterIndex(mc, menu, recipe);
             if (index >= 0) {
                 if (!result.isEmpty() || menu.getSelectedRecipeIndex() >= 0) {
-                    fail(mc, "stonecutter selection changed during probe");
+                    fail("stonecutter selection changed during probe");
                     return;
                 }
                 mc.gameMode.handleInventoryButtonClick(menu.containerId, index);
@@ -477,12 +482,12 @@ final class CraftingController {
         } else if (!result.isEmpty() && menu.getSelectedRecipeIndex() >= 0) {
             if (!hasExactStonecutterSelection(menu) || !matchesExactInput(result, item, recipe.outputCount())
                     || !exact.reservesKept().getAsBoolean()) {
-                fail(mc, "stonecutter selection, yield or inventory reservations changed");
+                fail("stonecutter selection, yield or inventory reservations changed");
                 return;
             }
             if (!fillGridSlot(mc, menu, STONECUTTER_INPUT_SLOT, ingredient, operations - 1)
                     || !exact.reservesKept().getAsBoolean()) {
-                fail(mc, "exact stonecutter inputs missing or reserved after probe");
+                fail("exact stonecutter inputs missing or reserved after probe");
                 return;
             }
             this.placeTicks = 0;
@@ -491,7 +496,7 @@ final class CraftingController {
             return;
         }
         if (++this.placeTicks > RESULT_WAIT_TICKS) {
-            fail(mc, "no matching exact stonecutter option or result");
+            fail("no matching exact stonecutter option or result");
             return;
         }
         this.cooldown = 1;
@@ -509,7 +514,7 @@ final class CraftingController {
         // 1) 清空合成格：上一次留下的零头会挡住摆放。
         if (!this.gridCleared) {
             if (this.placeTicks > GRID_CLEAR_WAIT_TICKS) {
-                fail(mc, "cannot clear the crafting grid (inventory full?) grid=" + gridSummary(menu));
+                fail("cannot clear the crafting grid (inventory full?)");
                 return;
             }
             for (int i = 0; i < CRAFT_GRID_SLOTS; i++) {
@@ -530,20 +535,19 @@ final class CraftingController {
         // 那样后面的格子就没材料可摆了（EasierCrafting 的 getMaxCraftable 就是这个意思）。
         if (!this.manualPlaced) {
             if (this.recipe == null) {
-                fail(mc, "no recipe plan");
+                fail("no recipe plan");
                 return;
             }
             int perSlot = craftsPerPlacement(mc);
             if (perSlot <= 0) {
-                fail(mc, "not enough ingredients for a single craft (grid=" + gridSummary(menu) + ")");
+                fail("not enough ingredients for a single craft");
                 return;
             }
             for (int index = 0; index < this.recipe.slotCount(); index++) {
                 if (this.recipe.isEmptySlot(index)) continue;   // shaped 图案的空位
                 int gridSlot = gridSlotFor(index);
                 if (!fillGridSlot(mc, menu, gridSlot, this.recipe.ingredientsAt(index), perSlot)) {
-                    fail(mc, "ingredient missing for grid slot " + gridSlot
-                            + " (grid=" + gridSummary(menu) + ")");
+                    fail("ingredient missing for grid slot " + gridSlot);
                     return;
                 }
             }
@@ -558,7 +562,7 @@ final class CraftingController {
             return;
         }
         if (this.placeTicks > RESULT_WAIT_TICKS) {
-            fail(mc, "no result after manual placement (grid=" + gridSummary(menu) + ")");
+            fail("no result after manual placement");
             return;
         }
         this.cooldown = 1;
@@ -594,7 +598,7 @@ final class CraftingController {
                 // 可见配方表是客户端按输入物品算的，可能比输入格的内容晚一 tick 才出来。
                 this.placeTicks++;
                 if (this.placeTicks > RESULT_WAIT_TICKS) {
-                    fail(mc, "stonecutter has no recipe for this item (visible="
+                    fail("stonecutter has no recipe for this item (visible="
                             + CraftingRecipes.visibleStonecutterRecipes(menu) + ")");
                     return;
                 }
@@ -610,7 +614,7 @@ final class CraftingController {
 
         this.placeTicks++;
         if (this.placeTicks > RESULT_WAIT_TICKS) {
-            fail(mc, "no stonecutter result (input=" + !inputSlot.getItem().isEmpty() + ")");
+            fail("no stonecutter result (input=" + !inputSlot.getItem().isEmpty() + ")");
             return;
         }
         this.cooldown = 1;
@@ -635,7 +639,7 @@ final class CraftingController {
                 ? -1
                 : PlayerUtil.menuSlotOf(menu, mc.player.getInventory(), inventorySlot);
         if (sourceSlot < 0 || this.stonecutterInputBudget <= 0) {
-            fail(mc, "stonecutter input missing or batch budget exhausted (" + this.stonecutterInput + ")");
+            fail("stonecutter input missing or batch budget exhausted (" + this.stonecutterInput + ")");
             return;
         }
         Slot input = menu.getSlot(STONECUTTER_INPUT_SLOT);
@@ -650,7 +654,7 @@ final class CraftingController {
         transfer(mc, menu, sourceSlot, STONECUTTER_INPUT_SLOT, amount);
         int moved = input.getItem().getCount() - before;
         if (moved <= 0) {
-            fail(mc, "stonecutter rejected input transfer");
+            fail("stonecutter rejected input transfer");
             return;
         }
         this.stonecutterInputBudget -= moved;
@@ -660,7 +664,7 @@ final class CraftingController {
     private void doTake(Minecraft mc) {
         AbstractContainerMenu menu = stationMenu(mc);
         if (menu == null) {
-            fail(mc, "workstation menu closed before taking the result");
+            fail("workstation menu closed before taking the result");
             return;
         }
         if (this.exact != null) {
@@ -682,7 +686,7 @@ final class CraftingController {
         Slot resultSlot = menu.getSlot(resultIndex);
         if (resultSlot != null && resultSlot.hasItem()) {
             if (!ItemUtil.is(resultSlot.getItem(), item)) {
-                fail(mc, "unexpected crafting result");
+                fail("unexpected crafting result");
                 return;
             }
             if (!hasOutputSpace(mc, resultSlot.getItem())) {
@@ -697,7 +701,7 @@ final class CraftingController {
         // 格子取空了但还差数量：重新摆一次料；连续几次都没有进展就认输。
         this.replaceAttempts++;
         if (this.replaceAttempts > MAX_REPLACE_ATTEMPTS) {
-            fail(mc, "crafting stalled after " + this.replaceAttempts + " placements");
+            fail("crafting stalled after " + this.replaceAttempts + " placements");
             return;
         }
         resetPlacement();
@@ -707,7 +711,7 @@ final class CraftingController {
 
     private void takeExact(Minecraft mc, AbstractContainerMenu menu) {
         if (menu != this.openedMenu || !menu.getCarried().isEmpty()) {
-            fail(mc, "workstation or cursor changed during exact crafting");
+            fail("workstation or cursor changed during exact crafting");
             return;
         }
         if (this.exactTakeSent) {
@@ -715,7 +719,7 @@ final class CraftingController {
                 this.stage = Stage.CLOSE;
                 this.cooldown = ACTION_COOLDOWN;
             } else if (++this.placeTicks > RESULT_WAIT_TICKS) {
-                fail(mc, "exact batch did not produce the planned quantity");
+                fail("exact batch did not produce the planned quantity");
             }
             return;
         }
@@ -724,22 +728,22 @@ final class CraftingController {
         int operations = craft.operations();
         int expectedAfterPlacement = lastOutputCount - craft.inputs().getOrDefault(item, 0) * operations;
         if (outputCount.getAsInt() != expectedAfterPlacement || !matchesExactGrid(menu, operations)) {
-            fail(mc, "inventory or fixed grid changed before taking exact output");
+            fail("inventory or fixed grid changed before taking exact output");
             return;
         }
         int resultSlot = this.station == Kind.STONECUTTER ? STONECUTTER_RESULT_SLOT : CRAFT_RESULT_SLOT;
         ItemStack result = menu.getSlot(resultSlot).getItem();
         if (result.isEmpty()) {
-            if (++this.placeTicks > RESULT_WAIT_TICKS) fail(mc, "no exact crafting result");
+            if (++this.placeTicks > RESULT_WAIT_TICKS) fail("no exact crafting result");
             return;
         }
         if (!matchesExactInput(result, item, recipe.outputCount())
                 || this.station == Kind.STONECUTTER && !hasExactStonecutterSelection((StonecutterMenu) menu)) {
-            fail(mc, "unexpected item, components or yield in exact crafting result");
+            fail("unexpected item, components or yield in exact crafting result");
             return;
         }
         if (!exact.recipeCurrent().getAsBoolean() || !exact.reservesKept().getAsBoolean()) {
-            fail(mc, "recipe or inventory reservations changed before taking exact output");
+            fail("recipe or inventory reservations changed before taking exact output");
             return;
         }
         if (!new CraftInventory(mc.player.getInventory()::getItem).canTake(craft, operations)) {
@@ -796,7 +800,7 @@ final class CraftingController {
     private void doClose(Minecraft mc) {
         if (this.exact != null && (!ownsOpenMenu(mc) || !this.openedMenu.getCarried().isEmpty()
                 || !exactResultReceived(this.openedMenu))) {
-            fail(mc, "exact batch changed before closing the workstation");
+            fail("exact batch changed before closing the workstation");
             return;
         }
         if (ownsOpenMenu(mc)) {
@@ -817,9 +821,8 @@ final class CraftingController {
         this.stage = Stage.IDLE;
     }
 
-    private void fail(Minecraft mc, String reason) {
-        Playercontrolpp.LOGGER.warn("Crafting failed: {} | item={} station={} grid={}",
-                reason, this.item, this.station, gridSummary(stationMenu(mc)));
+    private void fail(String reason) {
+        ModLog.warn("Crafting failed: {} | item={} station={} stage={}", reason, item, station, stage);
         finish(Result.FAILED);
     }
 
@@ -1002,19 +1005,4 @@ final class CraftingController {
     }
 
     BlockPos targetPosition() { return active ? stationPos : null; }
-
-    /** 只用于日志：把合成格里有什么打出来，排查"摆不进去"时一眼能看懂。 */
-    private static String gridSummary(AbstractContainerMenu menu) {
-        if (menu == null) return "no-menu";
-        StringBuilder sb = new StringBuilder("[");
-        int start = menu instanceof StonecutterMenu ? STONECUTTER_INPUT_SLOT : CRAFT_GRID_START;
-        int end = menu instanceof StonecutterMenu ? STONECUTTER_RESULT_SLOT : CRAFT_GRID_START + CRAFT_GRID_SLOTS;
-        for (int i = start; i < end; i++) {
-            Slot slot = menu.getSlot(i);
-            if (slot == null || !slot.hasItem()) continue;
-            if (sb.length() > 1) sb.append(", ");
-            sb.append(slot.getItem().getCount()).append('x').append(slot.getItem().getItem());
-        }
-        return sb.append(']').toString();
-    }
 }

@@ -1,11 +1,22 @@
-package com.alonediamond.playercontrolpp.config;
+package com.alonediamond.playercontrolpp.config.choice;
 
 import fi.dy.masa.malilib.config.IConfigOptionListEntry;
+import fi.dy.masa.malilib.util.StringUtils;
 
 /** 枚举声明顺序就是界面轮换顺序。旧配置遇到未知值时沿用各枚举的第一项。 */
-interface ConfigChoice extends IConfigOptionListEntry {
+public interface ConfigChoice extends IConfigOptionListEntry {
     int ordinal();
     ConfigChoice[] choices();
+    String translationKey();
+
+    static String labelKey(String group, String id) {
+        return "playercontrolpp.config.baritone." + group + "." + id + ".display_name";
+    }
+
+    @Override
+    default String getDisplayName() {
+        return StringUtils.translate(translationKey());
+    }
 
     @Override
     default ConfigChoice cycle(boolean forward) {

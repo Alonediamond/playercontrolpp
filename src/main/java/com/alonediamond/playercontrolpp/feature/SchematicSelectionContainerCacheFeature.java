@@ -2,8 +2,6 @@ package com.alonediamond.playercontrolpp.feature;
 
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
-import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.SelectionBounds;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
@@ -16,7 +14,6 @@ import com.alonediamond.playercontrolpp.util.PlayerUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -58,10 +55,6 @@ public final class SchematicSelectionContainerCacheFeature {
 
     /** 每 tick 的扫描方块预算。 */
     private static final int SCAN_BLOCKS_PER_TICK = 16384;
-    /** 发出右键后等待容器界面的最长 tick 数。 */
-    private static final int OPEN_WAIT_TICKS = 10;
-    /** 界面已开但内容包还没到时，最多再宽限的 tick 数。 */
-    private static final int CONTENT_WAIT_TICKS = 2;
     /** 单 tick 内最多推进几步状态；纯粹是防御性上限，正常只会走 1~2 步。 */
     private static final int MAX_STEPS_PER_TICK = 8;
     /** 玩家移动超过 16 格就重排剩余区段的扫描顺序。 */
@@ -108,7 +101,7 @@ public final class SchematicSelectionContainerCacheFeature {
 
     private static BlockPos currentTarget;
     private static int stateTimer;
-    private static final ContainerOpenWait openWait = new ContainerOpenWait(OPEN_WAIT_TICKS, CONTENT_WAIT_TICKS);
+    private static final ContainerOpenWait openWait = ContainerCacheAccess.newOpenWait();
     private static int pendingCount;
     private static int cachedCount;
     private static int failedCount;
@@ -160,9 +153,7 @@ public final class SchematicSelectionContainerCacheFeature {
         if (client.player == null || client.level == null
                 || client.player.containerMenu != client.player.inventoryMenu
                 || ScreenCompat.getScreen(client) != null
-                || AutoCacheNearbyContainersFeature.isEnabled()
-                || AutoMaterialGatherer.getInstance().isActive()
-                || AutoRestockFeature.getInstance().isActive()) {
+                || FeatureRegistry.containerTaskActive()) {
             MessageUtil.sendActionBar(client, "playercontrolpp.message.schematic_cache.busy");
             return;
         }
@@ -287,7 +278,7 @@ public final class SchematicSelectionContainerCacheFeature {
             currentTarget = target;
             openWait.begin();
             state = State.OPENING;
-            sendOpenClick(client, target);
+            ContainerCacheAccess.open(client, target);
             return false; // 等服务端回包
         }
 
@@ -317,7 +308,7 @@ public final class SchematicSelectionContainerCacheFeature {
     private static boolean tickOpening(Minecraft client) {
         ContainerOpenWait.Result result = openWait.tick(client);
         if (result == ContainerOpenWait.Result.READY) {
-            boolean saved = saveContainerToChestTracker(client);
+            boolean saved = ContainerCacheAccess.save(client, currentTarget);
             closeGuiIfOpen(client);
             complete(client, saved);
             return state == State.SEEKING; // 延迟为 0 时同一 tick 直接开下一个
@@ -398,7 +389,7 @@ public final class SchematicSelectionContainerCacheFeature {
             sortRemainingSections(playerPos, scanCursor + 1);
         }
 
-        Set<Block> whitelist = AutoCacheNearbyContainersFeature.whitelistedBlocks();
+        Set<Block> whitelist = ContainerCacheAccess.whitelistedBlocks();
         if (whitelist.isEmpty()) {
             scanQueue.clear();
             scanCursor = 0;
@@ -503,7 +494,7 @@ public final class SchematicSelectionContainerCacheFeature {
         int centerX = playerPos.getX() >> 4;
         int centerY = playerPos.getY() >> 4;
         int centerZ = playerPos.getZ() >> 4;
-        Set<Block> whitelist = AutoCacheNearbyContainersFeature.whitelistedBlocks();
+        Set<Block> whitelist = ContainerCacheAccess.whitelistedBlocks();
 
         while (!pendingBySection.isEmpty()) {
             List<BlockPos> bestBucket = null;
@@ -555,21 +546,6 @@ public final class SchematicSelectionContainerCacheFeature {
     }
 
     // ---- 容器交互 ----
-
-    /** 朝最靠近玩家的那个面发右键，隔空开箱，避免打到相邻方块。 */
-    private static void sendOpenClick(Minecraft client, BlockPos position) {
-        if (client.gameMode == null) return;
-        BlockInteraction.useNearestFace(client, position);
-    }
-
-    private static boolean saveContainerToChestTracker(Minecraft client) {
-        if (currentTarget == null) return false;
-        AbstractContainerMenu menu = client.player.containerMenu;
-        if (menu == client.player.inventoryMenu) return false;
-
-        return ChestTrackerIntegration.getInstance().cacheContainer(
-                client.level, currentTarget, client.level.getBlockState(currentTarget), menu);
-    }
 
     private static void closeGuiIfOpen(Minecraft client) {
         ContainerMenus.close(client);

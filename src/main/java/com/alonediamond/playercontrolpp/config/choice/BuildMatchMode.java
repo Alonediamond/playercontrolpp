@@ -1,6 +1,5 @@
-package com.alonediamond.playercontrolpp.config;
+package com.alonediamond.playercontrolpp.config.choice;
 
-import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** 原样核对、接受相同方块的任意状态、仅向空气位补方块。 */
@@ -20,11 +19,11 @@ public enum BuildMatchMode implements ConfigChoice {
         };
     }
 
-    @Override public String getStringValue() { return id; }
+    @Override
+    public String getStringValue() { return id; }
 
-    @Override public String getDisplayName() {
-        return StringUtils.translate("playercontrolpp.config.baritone.match." + id);
-    }
+    @Override
+    public String translationKey() { return "playercontrolpp.config.baritone.match." + id; }
 
     @Override
     public BuildMatchMode[] choices() { return values(); }

@@ -14,11 +14,12 @@ public final class ContainerSearcher {
     private final CachedContainerSource source = new CachedContainerSource();
 
     public void search(GatherContext ctx, AutoMaterialGatherer task, ContainerOpener opener, BaritonePathingController pathing) {
-        BlockPos bound = ctx.boundLooseSource();
-        if (bound != null) {
+        LooseAcquisition acquisition = ctx.looseAcquisition();
+        if (acquisition != null) {
+            BlockPos bound = acquisition.source();
             if (ctx.isTargetSatisfied()) {
                 task.onCurrentTargetSatisfied();
-            } else if (ctx.boundLooseGaps().isEmpty() || ctx.exhaustedPositions.contains(bound)
+            } else if (acquisition.gaps().isEmpty() || ctx.exhaustedPositions.contains(bound)
                     || GatherMarks.excluded(ctx, bound) || !isWithinCacheRange(ctx, bound)) {
                 task.onCurrentTargetUnavailable();
             } else {
@@ -41,7 +42,7 @@ public final class ContainerSearcher {
             task.setState(State.STOPPED, scope.error());
             return;
         }
-        int gap = ctx.targetTotal() - ctx.countHeld(ctx.targetItem());
+        int gap = ctx.targetTotal() - ctx.countAccounted(ctx.targetItem());
         if (gap <= 0) {
             task.onCurrentTargetSatisfied();
             return;

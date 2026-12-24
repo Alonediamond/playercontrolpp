@@ -108,5 +108,5 @@ final class RawMaterialPlan {
         return (int) Math.min(Integer.MAX_VALUE, Math.max(0, scaled));
     }
 
-    static int missingToProduce(int target, int held) { return Math.max(0, target - held); }
+    static int missingToProduce(int target, int accounted) { return Math.max(0, target - accounted); }
 }

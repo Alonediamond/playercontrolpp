@@ -3,7 +3,7 @@ package com.alonediamond.playercontrolpp.feature.automaterial.crafting;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes;
 import com.alonediamond.playercontrolpp.compat.RegistryCompat;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.RawMaterialMode;
+import com.alonediamond.playercontrolpp.config.choice.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer.State;
 import com.alonediamond.playercontrolpp.feature.automaterial.AutoMaterialGatherer;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
@@ -12,6 +12,7 @@ import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatch
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Fetch;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.CraftBatchActions.Step;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialPlan.Frame;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningAttempt;
 import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSources;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.ShulkerBoxAccess;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
@@ -126,18 +127,19 @@ public final class RawMaterialTask {
     private int dispatchedTarget;
     private boolean dispatchedIsRoot;
 
-    // 挖矿进度
-    private int mineLastCount;
-    private int mineStallTicks;
-    /** 当前挖的是 {@link MiningSources#blocksFor} 返回列表里的第几个方块。 */
-    private int mineSourceIndex;
-    private List<String> mineSources = List.of();
-    private BlockPos mineOrigin;
-    private int mineAttemptTicks;
+    private MiningAttempt miningAttempt;
     /** 本次运行是否已经提示过"没有可用工作站"，同一条提示不刷屏。 */
     private boolean craftingWarned;
 
     public BlockPos targetPosition() { return this.crafting.targetPosition(); }
+
+    public String debugStatus() {
+        String status = "RawMaterialTask=" + stage + " root=" + rootItem;
+        if (stage == Stage.OPTIMIZE && optimized != null) return status + " " + optimized.debugStatus();
+        if (stage == Stage.CRAFT || stage == Stage.EXACT_CRAFT) return status + " " + crafting.debugStatus();
+        if (stage == Stage.MINING && miningAttempt != null) return status + " source=" + miningAttempt.currentSource();
+        return status;
+    }
 
     public boolean isActive() {
         return this.stage != Stage.IDLE;
@@ -234,27 +236,30 @@ public final class RawMaterialTask {
         return true;
     }
 
-    public void tick(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void tick(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (ctx.client == null || ctx.client.player == null) {
             reset();
             return;
         }
         switch (this.stage) {
-            case GATHER -> gatherTick(ctx, tsm);
-            case OPTIMIZE -> optimizeTick(ctx, tsm);
-            case EXECUTE_PLAN -> executePlan(ctx, tsm);
-            case EXACT_CRAFT -> exactCraftTick(ctx, tsm);
+            case GATHER -> gatherTick(ctx, gatherer);
+            case OPTIMIZE -> optimizeTick(ctx, gatherer);
+            case EXECUTE_PLAN -> executePlan(ctx, gatherer);
+            case EXACT_CRAFT -> exactCraftTick(ctx, gatherer);
             case SURVEY -> {
-                if (MiningSources.survey().ready()) afterGatherFailed(ctx, tsm, dispatchedItem, true);
+                if (MiningSources.survey().ready()) afterGatherFailed(ctx, gatherer, dispatchedItem);
             }
             case MINING -> {
                 try {
-                    miningTick(ctx, tsm);
+                    miningTick(ctx, gatherer);
                 } finally {
-                    if (stage != Stage.MINING) BaritoneOverrides.mining(false);
+                    if (stage != Stage.MINING) {
+                        miningAttempt = null;
+                        BaritoneOverrides.mining(false);
+                    }
                 }
             }
-            case CRAFT -> craftTick(ctx, tsm);
+            case CRAFT -> craftTick(ctx, gatherer);
             default -> { }
         }
     }
@@ -272,7 +277,7 @@ public final class RawMaterialTask {
     // ---- 主状态机回调 ----
 
     /** 派出去的那一项已经采集够了。 */
-    public void onSubItemDone(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void onSubItemDone(GatherContext ctx, AutoMaterialGatherer gatherer) {
         // 只认"我们确实在等"的回调：合成中、取料中冒出来的 satisfied 事件不能拿来推进计划，
         // 否则会把正开着的合成界面丢在那里不管。
         if (this.stage != Stage.DISPATCHED && this.stage != Stage.MINING) return;
@@ -288,7 +293,7 @@ public final class RawMaterialTask {
         this.dispatchedNode = null;
 
         if (wasRoot || this.plan.isEmpty()) {
-            finish(ctx, tsm);
+            finish(ctx, gatherer);
             return;
         }
         Frame frame = this.plan.current();
@@ -303,34 +308,33 @@ public final class RawMaterialTask {
      * 还有别的子材料躺在盒里就再取一次（{@code unpackAttempts} 记着次数，有上限），
      * 实在取不出来就按"没有可用工作站"收场，不会来回开关盒子。
      */
-    public void onUnpackFinished(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void onUnpackFinished(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (this.plan.isEmpty()) {
-            if (this.dispatchedItem == null) finish(ctx, tsm);
+            if (this.dispatchedItem == null) finish(ctx, gatherer);
             return;
         }
         this.stage = Stage.GATHER;
     }
 
     /** 派出去的那一项在缓存里没有。 */
-    public void onSubItemUnavailable(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void onSubItemUnavailable(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (this.stage != Stage.DISPATCHED) return;
         if (optimized != null) {
-            BlockPos source = ctx.boundLooseSource();
-            if (source != null) failedSources.add(source);
-            recoverOptimized(ctx, tsm, "changed");
+            if (ctx.looseAcquisition() != null) failedSources.add(ctx.looseAcquisition().source());
+            recoverOptimized(ctx, gatherer, "changed");
             return;
         }
         Item item = this.dispatchedItem;
         if (item == null) {
-            failChain(ctx, tsm, this.rootItem);
+            failChain(ctx, gatherer, this.rootItem);
             return;
         }
-        afterGatherFailed(ctx, tsm, item, true);
+        afterGatherFailed(ctx, gatherer, item);
     }
 
     // ---- 计划推进 ----
 
-    private void gatherTick(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void gatherTick(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (boundCloseWaitTicks > 0) {
             boundCloseWaitTicks--;
             return;
@@ -338,7 +342,7 @@ public final class RawMaterialTask {
         if (verifyClosedMenu) {
             verifyClosedMenu = false;
             if (ctx.client.player.containerMenu != ctx.client.player.inventoryMenu) {
-                tsm.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
+                gatherer.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
                 return;
             }
         }
@@ -348,25 +352,25 @@ public final class RawMaterialTask {
         }
         Frame frame = this.plan.current();
         if (frame == null) {
-            finish(ctx, tsm);
+            finish(ctx, gatherer);
             return;
         }
 
         // 这一批的目标已经达到（别的帧顺手做了出来、或玩家自己补上了）：直接收工。
         // 否则会拿着已经满足的数量再开一次工作台，白摆一次料。
         int batchLimit = frame.optimizedBatchTarget > 0 ? frame.optimizedBatchTarget : frame.targetTotal;
-        if (ctx.countHeld(frame.item) >= batchLimit) {
-            popFrame(ctx, tsm);
+        if (ctx.countAccounted(frame.item) >= batchLimit) {
+            popFrame(ctx, gatherer);
             return;
         }
 
         if (frame.parent == null && optimizeBatches
                 && Configs.BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()) {
-            startOptimized(ctx, tsm, frame);
+            startOptimized(ctx, gatherer, frame);
             return;
         }
 
-        if (!prepareIngredients(ctx, tsm, frame)) return;
+        if (!prepareIngredients(ctx, gatherer, frame)) return;
 
         while (frame.nextChild < frame.ingredients.size()) {
             Map.Entry<Item, Integer> ingredient = frame.ingredients.get(frame.nextChild);
@@ -374,7 +378,7 @@ public final class RawMaterialTask {
             int childNeed = ingredient.getValue();
             remember(ctx, childItem);
             int target = RecipeAllocation.target(reservedFor(ctx, frame, childItem), childNeed);
-            if (ctx.countHeld(childItem) >= target) {
+            if (ctx.countAccounted(childItem) >= target) {
                 frame.nextChild++;
                 continue;
             }
@@ -386,12 +390,12 @@ public final class RawMaterialTask {
                 }
             }
             if (childNode == null) childNode = litematlist.getRawMaterialTree(childItem, childNeed, resolveDepth());
-            dispatchGather(ctx, tsm, childItem, childNode, childNeed);
+            dispatchGather(ctx, gatherer, childItem, childNode, childNeed);
             return;
         }
         // 子帧可能消耗了共同原料，开站前重新检查全部约束。
         for (Map.Entry<Item, Integer> ingredient : frame.ingredients) {
-            if (ctx.countHeld(ingredient.getKey()) < RecipeAllocation.target(
+            if (ctx.countAccounted(ingredient.getKey()) < RecipeAllocation.target(
                     reservedFor(ctx, frame, ingredient.getKey()), ingredient.getValue())) {
                 frame.nextChild = 0;
                 return;
@@ -404,14 +408,14 @@ public final class RawMaterialTask {
             frame.nextChild = 0;
             return;
         }
-        startCraft(ctx, tsm, frame);
+        startCraft(ctx, gatherer, frame);
     }
 
     /** 配方未解锁或来源调查未完成时保留本帧，后续 tick 继续，不把等待当失败。 */
-    private boolean prepareIngredients(GatherContext ctx, AutoMaterialGatherer tsm, Frame frame) {
+    private boolean prepareIngredients(GatherContext ctx, AutoMaterialGatherer gatherer, Frame frame) {
         if (frame.warmingRecipe && frame.nextChild > 0) {
             RecipePlanner planner = new RecipePlanner(ctx, item -> reservedFor(ctx, frame, item));
-            RecipeAllocation unlocked = planner.choose(frame.item, frame.batchTarget - ctx.countHeld(frame.item));
+            RecipeAllocation unlocked = planner.choose(frame.item, frame.batchTarget - ctx.countAccounted(frame.item));
             if (planner.awaitingSurvey()) return false;
             if (unlocked != null) {
                 frame.allocation = unlocked;
@@ -424,13 +428,13 @@ public final class RawMaterialTask {
         if (frame.ingredients != null) return true;
 
         int batchLimit = frame.optimizedBatchTarget > 0 ? frame.optimizedBatchTarget : frame.targetTotal;
-        frame.batchTarget = Math.min(batchLimit, RecipeAllocation.target(ctx.countHeld(frame.item), frame.need));
+        frame.batchTarget = Math.min(batchLimit, RecipeAllocation.target(ctx.countAccounted(frame.item), frame.need));
         if ("stonecutting".equals(frame.node.recipeType())) {
             frame.ingredients = treeIngredients(frame);
             return true;
         }
         RecipePlanner planner = new RecipePlanner(ctx, item -> reservedFor(ctx, frame, item));
-        frame.allocation = planner.choose(frame.item, frame.batchTarget - ctx.countHeld(frame.item));
+        frame.allocation = planner.choose(frame.item, frame.batchTarget - ctx.countAccounted(frame.item));
         if (planner.awaitingSurvey()) return false;
         if (frame.allocation != null) {
             frame.ingredients = new ArrayList<>(frame.allocation.ingredients().entrySet());
@@ -438,7 +442,7 @@ public final class RawMaterialTask {
         }
         if (frame.recipeWarmupComplete) {
             if (++frame.recipeWaitTicks < RECIPE_UNLOCK_WAIT_TICKS) return false;
-            failChain(ctx, tsm, frame.item);
+            failChain(ctx, gatherer, frame.item);
             return false;
         }
 
@@ -471,7 +475,7 @@ public final class RawMaterialTask {
         return RawMaterialPlan.reservedFor(frame, item, reserve);
     }
 
-    private void dispatchGather(GatherContext ctx, AutoMaterialGatherer tsm, Item item,
+    private void dispatchGather(GatherContext ctx, AutoMaterialGatherer gatherer, Item item,
                                 RawNode node, int need) {
         remember(ctx, item);
         this.dispatchedItem = item;
@@ -482,36 +486,33 @@ public final class RawMaterialTask {
         this.stage = Stage.DISPATCHED;
 
         ctx.setTarget(item, this.dispatchedTarget);
-        startGatherSearch(ctx, tsm);
+        startGatherSearch(ctx, gatherer);
     }
 
-    private static void startGatherSearch(GatherContext ctx, AutoMaterialGatherer tsm) {
-        ctx.currentPosIndex = 0;
-        ctx.chestRetryCount = 0;
-        ctx.foundPositions.clear();
-        ctx.exhaustedPositions.clear();
+    private static void startGatherSearch(GatherContext ctx, AutoMaterialGatherer gatherer) {
+        ctx.resetTargetSearch();
         ctx.adjacentContainerTargets = null;
         ctx.adjacentTryIndex = 0;
-        tsm.setState(State.SEARCHING);
+        gatherer.setState(State.SEARCHING);
     }
 
-    private void startOptimized(GatherContext ctx, AutoMaterialGatherer tsm, Frame frame) {
-        int held = ctx.countHeld(rootItem);
+    private void startOptimized(GatherContext ctx, AutoMaterialGatherer gatherer, Frame frame) {
+        int accounted = ctx.countAccounted(rootItem);
         if (frame.optimizedBatchTarget == 0) {
-            frame.optimizedBatchTarget = Math.min(frame.targetTotal, RecipeAllocation.target(held, frame.need));
+            frame.optimizedBatchTarget = Math.min(frame.targetTotal, RecipeAllocation.target(accounted, frame.need));
         }
-        if (held >= frame.optimizedBatchTarget) {
-            popFrame(ctx, tsm);
+        if (accounted >= frame.optimizedBatchTarget) {
+            popFrame(ctx, gatherer);
             return;
         }
         int target = Math.min(frame.optimizedBatchTarget,
-                RecipeAllocation.target(held, OptimizedCraftBatch.MAX_OUTPUT_PER_WINDOW));
+                RecipeAllocation.target(accounted, OptimizedCraftBatch.MAX_OUTPUT_PER_WINDOW));
         optimized = new OptimizedCraftBatch(ctx, rootItem, frame.node, target, failedSources);
         stage = Stage.OPTIMIZE;
     }
 
-    private void optimizeTick(GatherContext ctx, AutoMaterialGatherer tsm) {
-        if (wholeOrderReserves == null && windowComplete(ctx, tsm)) return;
+    private void optimizeTick(GatherContext ctx, AutoMaterialGatherer gatherer) {
+        if (wholeOrderReserves == null && windowComplete(ctx, gatherer)) return;
         switch (optimized.advance(ctx)) {
             case PENDING -> { }
             case READY -> {
@@ -519,11 +520,11 @@ public final class RawMaterialTask {
                 optimizedSteps.addAll(optimized.steps());
                 stage = Stage.EXECUTE_PLAN;
             }
-            case LIMIT -> fallbackOptimized(ctx, tsm, "limit");
-            case NO_PLAN -> fallbackOptimized(ctx, tsm, "no_plan");
-            case UNAVAILABLE -> fallbackOptimized(ctx, tsm, "unsupported");
-            case INVALID_FLOORS -> tsm.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
-            case STALE -> recoverOptimized(ctx, tsm, "changed");
+            case LIMIT -> fallbackOptimized(ctx, gatherer, "limit");
+            case NO_PLAN -> fallbackOptimized(ctx, gatherer, "no_plan");
+            case UNAVAILABLE -> fallbackOptimized(ctx, gatherer, "unsupported");
+            case INVALID_FLOORS -> gatherer.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
+            case STALE -> recoverOptimized(ctx, gatherer, "changed");
         }
     }
 
@@ -542,28 +543,28 @@ public final class RawMaterialTask {
         }
     }
 
-    private void executePlan(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void executePlan(GatherContext ctx, AutoMaterialGatherer gatherer) {
         boolean noWorkLeft = optimizedSteps.isEmpty() && !optimized.hasSegments();
-        if ((wholeOrderReserves == null || noWorkLeft) && windowComplete(ctx, tsm)) return;
+        if ((wholeOrderReserves == null || noWorkLeft) && windowComplete(ctx, gatherer)) return;
         OptimizedCraftBatch.Progress refresh = optimized.refreshRecipes(ctx);
         if (refresh == OptimizedCraftBatch.Progress.PENDING) return;
         if (refresh == OptimizedCraftBatch.Progress.STALE) {
-            recoverOptimized(ctx, tsm, "changed");
+            recoverOptimized(ctx, gatherer, "changed");
             return;
         }
         if (optimizedSteps.isEmpty() && optimized.hasSegments()) {
             List<Step> segment = optimized.nextSegment();
-            if (segment == null) handleCraftInventoryFull(ctx, tsm);
+            if (segment == null) handleCraftInventoryFull(ctx, gatherer);
             else optimizedSteps.addAll(segment);
             return;
         }
         if (optimizedSteps.isEmpty()) {
-            recoverOptimized(ctx, tsm, "changed");
+            recoverOptimized(ctx, gatherer, "changed");
             return;
         }
         if (ctx.client.player.containerMenu != ctx.client.player.inventoryMenu
                 || !ctx.client.player.inventoryMenu.getCarried().isEmpty()) {
-            tsm.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
+            gatherer.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
             return;
         }
 
@@ -571,43 +572,43 @@ public final class RawMaterialTask {
         if (next instanceof Fetch fetch) {
             ctx.extraStorableItems.addAll(fetch.items().keySet());
             if (!new CraftInventory(ctx.client.player.getInventory()::getItem).canReceive(fetch.items())) {
-                handleCraftInventoryFull(ctx, tsm);
+                handleCraftInventoryFull(ctx, gatherer);
                 return;
             }
             ctx.bindLooseAcquisition(fetch.container(), fetch.items());
             stage = Stage.DISPATCHED;
-            startGatherSearch(ctx, tsm);
+            startGatherSearch(ctx, gatherer);
         } else if (next instanceof Craft craft) {
-            startExactCraft(ctx, tsm, craft);
+            startExactCraft(ctx, gatherer, craft);
         }
     }
 
-    private boolean windowComplete(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private boolean windowComplete(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (!optimized.isComplete(ctx)) return false;
         if (wholeOrderReserves != null) {
             if (optimized.partialDelivery()) {
-                continueWithRemainder(ctx, tsm, "remainder", true);
+                continueWithRemainder(ctx, gatherer, "remainder", true);
                 return true;
             }
             reset();
-            tsm.onWholeOrderFinished();
+            gatherer.onWholeOrderFinished();
             return true;
         }
         clearOptimized();
         stage = Stage.GATHER;
-        if (ctx.countHeld(rootItem) >= plan.current().optimizedBatchTarget) popFrame(ctx, tsm);
+        if (ctx.countAccounted(rootItem) >= plan.current().optimizedBatchTarget) popFrame(ctx, gatherer);
         return true;
     }
 
-    private void startExactCraft(GatherContext ctx, AutoMaterialGatherer tsm, Craft craft) {
+    private void startExactCraft(GatherContext ctx, AutoMaterialGatherer gatherer, Craft craft) {
         CraftingRecipes.Plan layout = optimized.bind(ctx, craft);
         if (layout == null) {
-            recoverOptimized(ctx, tsm, "changed");
+            recoverOptimized(ctx, gatherer, "changed");
             return;
         }
         int available = availableOperations(ctx, craft);
         if (available == 0) {
-            recoverOptimized(ctx, tsm, "changed");
+            recoverOptimized(ctx, gatherer, "changed");
             return;
         }
         remember(ctx, craft.item());
@@ -616,7 +617,7 @@ public final class RawMaterialTask {
                 Configs.BaritoneSettings.SOLVER_PLACEMENT_LIMIT.getIntegerValue());
         exactOperations = inventory.largestPlacement(craft.withOperations(available));
         if (exactOperations == 0) {
-            handleCraftInventoryFull(ctx, tsm);
+            handleCraftInventoryFull(ctx, gatherer);
             return;
         }
         Craft placement = craft.withOperations(exactOperations);
@@ -626,7 +627,7 @@ public final class RawMaterialTask {
                 () -> keepsExactReserves(ctx, craft));
         WorkstationOrder order = WorkstationOrder.fixed(layout, fixed, () -> ItemUtil.countPlainLoose(ctx.client.player, craft.item()));
         if (!crafting.start(ctx.client, order)) {
-            fallbackOptimized(ctx, tsm, "unsupported");
+            fallbackOptimized(ctx, gatherer, "unsupported");
             return;
         }
         stage = Stage.EXACT_CRAFT;
@@ -650,7 +651,7 @@ public final class RawMaterialTask {
         return true;
     }
 
-    private void exactCraftTick(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void exactCraftTick(GatherContext ctx, AutoMaterialGatherer gatherer) {
         Craft craft = (Craft) optimizedSteps.getFirst();
         switch (crafting.tickExact(ctx.client, optimized.isCurrent(ctx))) {
             case ACTIVE -> { }
@@ -663,25 +664,25 @@ public final class RawMaterialTask {
             }
             case FAILED -> {
                 crafting.cancel(ctx.client);
-                recoverOptimized(ctx, tsm, "changed");
+                recoverOptimized(ctx, gatherer, "changed");
             }
-            case INVENTORY_FULL -> handleCraftInventoryFull(ctx, tsm);
+            case INVENTORY_FULL -> handleCraftInventoryFull(ctx, gatherer);
         }
     }
 
     /** 绑定取料期间由主流程驱动容器。失效后先停止交互，再从实际库存重新开始。 */
-    public boolean discardStaleAcquisition(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public boolean discardStaleAcquisition(GatherContext ctx, AutoMaterialGatherer gatherer) {
         if (stage != Stage.DISPATCHED || optimized == null || optimized.isCurrent(ctx)) return false;
-        tsm.cancelRawMaterialAcquisition();
+        gatherer.cancelRawMaterialAcquisition();
         boundCloseWaitTicks = Configs.BaritoneSettings.CONTAINER_CLOSE_DELAY.getIntegerValue();
         verifyClosedMenu = true;
-        recoverOptimized(ctx, tsm, "changed");
+        recoverOptimized(ctx, gatherer, "changed");
         return true;
     }
 
-    private void recoverOptimized(GatherContext ctx, AutoMaterialGatherer tsm, String reason) {
+    private void recoverOptimized(GatherContext ctx, AutoMaterialGatherer gatherer, String reason) {
         if (replanUsed || !Configs.BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()) {
-            fallbackOptimized(ctx, tsm, reason);
+            fallbackOptimized(ctx, gatherer, reason);
             return;
         }
         replanUsed = true;
@@ -690,9 +691,9 @@ public final class RawMaterialTask {
         stage = Stage.GATHER;
     }
 
-    private void fallbackOptimized(GatherContext ctx, AutoMaterialGatherer tsm, String reason) {
+    private void fallbackOptimized(GatherContext ctx, AutoMaterialGatherer gatherer, String reason) {
         if (wholeOrderReserves != null) {
-            continueWithRemainder(ctx, tsm, reason, "no_plan".equals(reason));
+            continueWithRemainder(ctx, gatherer, reason, "no_plan".equals(reason));
             return;
         }
         if (optimized.targetItems().size() > 1 && Configs.BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()) {
@@ -708,10 +709,10 @@ public final class RawMaterialTask {
         MessageUtil.sendActionBar(ctx.client, SOLVER_MESSAGE + reason, name(rootItem));
     }
 
-    private void continueWithRemainder(GatherContext ctx, AutoMaterialGatherer tsm, String reason, boolean trustStock) {
+    private void continueWithRemainder(GatherContext ctx, AutoMaterialGatherer gatherer, String reason, boolean trustStock) {
         if (ctx.client.player.containerMenu != ctx.client.player.inventoryMenu
                 || !ctx.client.player.inventoryMenu.getCarried().isEmpty()) {
-            tsm.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
+            gatherer.setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
             return;
         }
         try {
@@ -719,9 +720,9 @@ public final class RawMaterialTask {
             ctx.transferCooldown = Math.max(ctx.transferCooldown, boundCloseWaitTicks);
             restoreRootTarget(ctx);
             reset();
-            tsm.continueWithRemainder(protection, reason);
+            gatherer.continueWithRemainder(protection, reason);
         } catch (IllegalArgumentException invalid) {
-            tsm.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
+            gatherer.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
         }
     }
 
@@ -735,15 +736,15 @@ public final class RawMaterialTask {
         optimizedSteps.clear();
     }
 
-    private void startCraft(GatherContext ctx, AutoMaterialGatherer tsm, Frame frame) {
+    private void startCraft(GatherContext ctx, AutoMaterialGatherer gatherer, Frame frame) {
         remember(ctx, frame.item);
         Item input = firstChildItem(frame.node);
-        int held = ctx.countHeld(frame.item);
-        if (held >= frame.targetTotal) {           // 收集/取料这一圈里已经凑够了，别再开站
-            popFrame(ctx, tsm);
+        int accounted = ctx.countAccounted(frame.item);
+        if (accounted >= frame.targetTotal) {           // 收集/取料这一圈里已经凑够了，别再开站
+            popFrame(ctx, gatherer);
             return;
         }
-        // 只做"这一批"：到 held + need 就收手；targetTotal 是绝对终点（含清单预留量），封顶。
+        // 只做"这一批"：到 accounted + need 就收手；targetTotal 是绝对终点（含清单预留量），封顶。
         int target = frame.batchTarget;
         // 合成消耗的是散装材料。子材料有可能在背包满时被自动存进了潜影盒，
         // 这时候先开盒把它们取出来，否则服务端摆料会因为"物品栏里没有"而失败。
@@ -761,7 +762,7 @@ public final class RawMaterialTask {
                 .mapToInt(Map.Entry::getValue)
                 .sum();
         WorkstationOrder order = new WorkstationOrder(frame.item, target, frame.node.recipeType(), input, inputBudget,
-                frame.allocation == null ? null : frame.allocation.recipe(), () -> ctx.countHeld(frame.item), null, ctx.remainderStock);
+                frame.allocation == null ? null : frame.allocation.recipe(), () -> ctx.countAccounted(frame.item), null, ctx.remainderStock);
         if (crafting.start(ctx.client, order)) {
             this.stage = Stage.CRAFT;
             MessageUtil.sendActionBar(ctx.client,
@@ -778,16 +779,16 @@ public final class RawMaterialTask {
                             : "playercontrolpp.message.baritone.raw_material_no_recipe",
                     name(frame.item));
         }
-        failChain(ctx, tsm, frame.item);
+        failChain(ctx, gatherer, frame.item);
     }
 
-    private void craftTick(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void craftTick(GatherContext ctx, AutoMaterialGatherer gatherer) {
         switch (this.crafting.tick(ctx.client)) {
             case ACTIVE -> { }
             case DONE -> {
                 Frame frame = this.plan.current();
-                if (frame != null && ctx.countHeld(frame.item) >= frame.batchTarget) popFrame(ctx, tsm);
-                else failChain(ctx, tsm, frame == null ? rootItem : frame.item);
+                if (frame != null && ctx.countAccounted(frame.item) >= frame.batchTarget) popFrame(ctx, gatherer);
+                else failChain(ctx, gatherer, frame == null ? rootItem : frame.item);
             }
             case FAILED -> {
                 Frame frame = this.plan.current();
@@ -795,13 +796,13 @@ public final class RawMaterialTask {
                         "playercontrolpp.message.baritone.raw_material_craft_failed",
                         name(frame != null ? frame.item : ctx.targetItem()));
                 this.crafting.cancel(ctx.client);
-                failChain(ctx, tsm, frame == null ? rootItem : frame.item);
+                failChain(ctx, gatherer, frame == null ? rootItem : frame.item);
             }
-            case INVENTORY_FULL -> handleCraftInventoryFull(ctx, tsm);
+            case INVENTORY_FULL -> handleCraftInventoryFull(ctx, gatherer);
         }
     }
 
-    public void handleCraftInventoryFull(GatherContext ctx, AutoMaterialGatherer tsm) {
+    public void handleCraftInventoryFull(GatherContext ctx, AutoMaterialGatherer gatherer) {
         // 先关闭工作站，再交给原有满包整理。腾出空间后可按剩余缺口再次追溯。
         crafting.cancel(ctx.client);
         restoreRootTarget(ctx);
@@ -809,14 +810,14 @@ public final class RawMaterialTask {
             // 已执行一部分后改走逐项，不重复等待规划。仍有效的快照会先扣去整单所有计划取料，
             // 宁可少取，也不能因尚未对账的操作重复使用库存额度。
             try {
-                tsm.continueWithRemainder(optimized.remainderStock(ctx, true), "changed");
+                gatherer.continueWithRemainder(optimized.remainderStock(ctx, true), "changed");
             } catch (IllegalArgumentException invalid) {
-                tsm.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
+                gatherer.setState(State.STOPPED, SOLVER_MESSAGE + "whole_floors");
                 return;
             }
         }
         reset();
-        tsm.onInventoryFull();
+        gatherer.onInventoryFull();
     }
 
     /** 某个子材料"散装不够、但盒里还有"时的取料需求。 */
@@ -867,22 +868,22 @@ public final class RawMaterialTask {
         return false;
     }
 
-    private void popFrame(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void popFrame(GatherContext ctx, AutoMaterialGatherer gatherer) {
         Frame frame = plan.current();
-        if (plan.finishFrame(frame != null && ctx.countHeld(frame.item) >= frame.targetTotal)) {
-            finish(ctx, tsm);
+        if (plan.finishFrame(frame != null && ctx.countAccounted(frame.item) >= frame.targetTotal)) {
+            finish(ctx, gatherer);
             return;
         }
         this.stage = Stage.GATHER;
     }
 
-    private void finish(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void finish(GatherContext ctx, AutoMaterialGatherer gatherer) {
         Item root = this.rootItem;
 
         // 计划跑完了但顶层物品仍没凑齐（合成失败、没工作站、节点只能收集子材料……）：
         // 记下来免得在"搜不到 → 再追溯"之间打转，并把这一路收集到的材料收进潜影盒。
         boolean unfinished = root != null && ctx.client.player != null
-                && ctx.countHeld(root) < ctx.targetFor(root);
+                && ctx.countAccounted(root) < ctx.targetFor(root);
         if (unfinished) {
             ctx.tracedItems.add(root);
         }
@@ -896,9 +897,9 @@ public final class RawMaterialTask {
         }
         if (unfinished) {
             // 不设"存完直接下一个"：这一步还没决定这个物品是补齐了还是要去搜索。
-            tsm.requestTraceStorage(false);
+            gatherer.requestTraceStorage(false);
         }
-        tsm.onRawMaterialTaskFinished();
+        gatherer.onRawMaterialTaskFinished();
     }
 
     /** 顶层沿用清单总目标；need 是缺口，不能再与清单预留相加。 */
@@ -907,7 +908,7 @@ public final class RawMaterialTask {
     }
 
     /** 整条链做不下去了：跳过顶层物品，并记下来免得反复重试。 */
-    private void failChain(GatherContext ctx, AutoMaterialGatherer tsm, Item failedItem) {
+    private void failChain(GatherContext ctx, AutoMaterialGatherer gatherer, Item failedItem) {
         if (failedItem != null) {
             MessageUtil.sendActionBar(ctx.client,
                     "playercontrolpp.message.baritone.raw_material_missing", name(failedItem));
@@ -918,8 +919,8 @@ public final class RawMaterialTask {
         reset();
         // 合成没做成，这一路收集来的原材料先存进潜影盒（开了自动存盒才有意义），
         // 免得它们白占背包格子；存不进去就留着，由玩家自己处理。
-        tsm.requestTraceStorage(true);
-        tsm.skipCurrentItem();
+        gatherer.requestTraceStorage(true);
+        gatherer.skipCurrentItem();
     }
 
     /** 记下这一轮碰过的物品，供"合成失败后存盒"使用。 */
@@ -929,43 +930,36 @@ public final class RawMaterialTask {
         }
     }
 
-    /**
-     * 子材料在缓存里没找到之后的处置顺序。
-     *
-     * <p>顺序按"哪条路更容易拿到"排：
-     * <ol>
-     *   <li><b>能挖就先挖</b>：只有显式白名单里的物品才走这条（原木、圆石、矿石……）；</li>
-     *   <li><b>再往下分解</b>：木板这类"不能挖、但有配方"的中间产物走这条，
-     *       于是玩家要活塞时会去找原木而不是去挖木板；</li>
-     *   <li>两条都走不通：提示"无法获得"并跳过，不再空等。</li>
-     * </ol>
-     *
-     * @param allowMine false = 刚从挖矿回来（挖不到），不要再挖一次
-     */
-    private void afterGatherFailed(GatherContext ctx, AutoMaterialGatherer tsm, Item item, boolean allowMine) {
-        if (allowMine && canMineHere() && MiningSources.isNaturallyObtainable(item)
-                && !MiningSources.survey().ready()) {
-            stage = Stage.SURVEY;
-            return;
+    /** 缓存无货时优先尝试有位置证据的矿源。调查未结束时保留派发目标，下个 tick 再检查。 */
+    private void afterGatherFailed(GatherContext ctx, AutoMaterialGatherer gatherer, Item item) {
+        if (canMineHere()) {
+            if (MiningSources.isNaturallyObtainable(item) && !MiningSources.survey().ready()) {
+                stage = Stage.SURVEY;
+                return;
+            }
+            List<String> sources = MiningSources.availableBlocks(ctx.client, item);
+            if (!sources.isEmpty()) {
+                startMining(ctx, item, sources);
+                return;
+            }
         }
-        RawNode node = this.dispatchedNode;
-        boolean isRoot = this.dispatchedIsRoot;
-        this.dispatchedItem = null;
+        trySubRecipe(ctx, gatherer, item);
+    }
 
-        if (allowMine && canMineHere() && !MiningSources.availableBlocks(ctx.client, item).isEmpty()) {
-            startMining(ctx, tsm, item, this.dispatchedNeed, node, isRoot);
-            return;
-        }
+    /** 没有矿源或挖掘失败时直接尝试子配方，避免对同一缺项再次启动挖掘。 */
+    private void trySubRecipe(GatherContext ctx, AutoMaterialGatherer gatherer, Item item) {
+        RawNode node = this.dispatchedNode;
+        this.dispatchedItem = null;
         if (node != null && !node.children().isEmpty() && CraftingRecipes.isSupportedType(node.recipeType())) {
             Frame parent = this.plan.current();      // 正在等的那个帧（它的子材料失败了）
             if (parent == null) {
                 // 计划栈空着却还有采集在跑，只能是状态错乱：按拿不到收场，别把帧悬在那儿。
-                failChain(ctx, tsm, item);
+                failChain(ctx, gatherer, item);
                 return;
             }
             // 子材料也一组一组地做：这一批要的量同样按堆叠上限切段，每段自己凑料、自己合成，
             // 最后一段弹出时才把父帧的这个子材料算作到手。
-            int remaining = RawMaterialPlan.missingToProduce(this.dispatchedTarget, ctx.countHeld(item));
+            int remaining = RawMaterialPlan.missingToProduce(this.dispatchedTarget, ctx.countAccounted(item));
             if (remaining == 0) {
                 parent.nextChild++;
                 this.stage = Stage.GATHER;
@@ -974,11 +968,11 @@ public final class RawMaterialTask {
             int depth = 0;
             for (Frame ancestor = parent; ancestor != null; ancestor = ancestor.parent) {
                 if (ancestor.item == item) {
-                    failChain(ctx, tsm, item);
+                    failChain(ctx, gatherer, item);
                     return;
                 }
                 if (++depth >= resolveDepth()) {
-                    failChain(ctx, tsm, item);
+                    failChain(ctx, gatherer, item);
                     return;
                 }
             }
@@ -993,85 +987,50 @@ public final class RawMaterialTask {
             MessageUtil.sendActionBar(ctx.client,
                     "playercontrolpp.message.baritone.raw_material_unobtainable", name(item));
         }
-        failChain(ctx, tsm, item);
+        failChain(ctx, gatherer, item);
     }
 
     // ---- 世界内挖掘 ----
 
-    private void startMining(GatherContext ctx, AutoMaterialGatherer tsm, Item item, int need,
-                             RawNode node, boolean isRoot) {
-        List<String> blocks = MiningSources.availableBlocks(ctx.client, item);
-        if (blocks.isEmpty()) {
-            failChain(ctx, tsm, item);
-            return;
-        }
-
+    private void startMining(GatherContext ctx, Item item, List<String> sources) {
         remember(ctx, item);
-        this.dispatchedItem = item;
-        this.dispatchedNode = node;
-        this.dispatchedNeed = need;
-        this.dispatchedIsRoot = isRoot;
-        this.dispatchedTarget = isRoot ? rootTarget(ctx, item, need)
-                : RecipeAllocation.target(reservedFor(ctx, this.plan.current(), item), need);
-        this.mineLastCount = ctx.countHeld(item);
-        this.mineStallTicks = 0;
-        this.mineSourceIndex = 0;
-        this.mineSources = blocks;
-        this.mineOrigin = ctx.client.player.blockPosition();
-        this.mineAttemptTicks = 0;
-        this.stage = Stage.MINING;
+        dispatchedTarget = dispatchedIsRoot ? rootTarget(ctx, item, dispatchedNeed)
+                : RecipeAllocation.target(reservedFor(ctx, plan.current(), item), dispatchedNeed);
+        miningAttempt = new MiningAttempt(sources, ctx.client.player.blockPosition(), ctx.countAccounted(item), dispatchedTarget);
+        stage = Stage.MINING;
         BaritoneOverrides.mining(true);
 
-        // quantity 传 0（不限）：Baritone 数的是"掉落物是否匹配方块"，和我们真正要的物品不一定对得上
-        // （例如挖石头掉的是圆石），达标与否由我们自己按物品数量判断。
-        this.baritone.mine(blocks.get(0), 0);
+        // 挖石头可能得到圆石。传 0 让 Baritone 不限量，由本任务核对目标掉落物的实际持有量。
+        baritone.mine(miningAttempt.currentSource(), 0);
         MessageUtil.sendActionBar(ctx.client,
                 "playercontrolpp.message.baritone.raw_material_mining", name(item));
     }
 
-    private void miningTick(GatherContext ctx, AutoMaterialGatherer tsm) {
+    private void miningTick(GatherContext ctx, AutoMaterialGatherer gatherer) {
         Item item = this.dispatchedItem;
         if (item == null) {
-            finish(ctx, tsm);
+            finish(ctx, gatherer);
             return;
         }
 
-        int have = ctx.countHeld(item);
-        int radius = Configs.BaritoneSettings.MINING_SEARCH_RADIUS.getIntegerValue();
-        if (++mineAttemptTicks > Configs.BaritoneSettings.MINING_ATTEMPT_TICKS.getIntegerValue()
-                || mineOrigin.distSqr(ctx.client.player.blockPosition()) > (long) radius * radius) {
-            this.baritone.cancelMining();
-            afterGatherFailed(ctx, tsm, item, false);
-            return;
-        }
-        if (have >= this.dispatchedTarget) {
-            this.baritone.cancelMining();
-            onSubItemDone(ctx, tsm);
-            return;
-        }
-
-        if (!this.baritone.isMining()) {
-            // Baritone 自己收工了（没路径 / 没已知位置）：按"这一项挖不到"继续后面的处置。
-            afterGatherFailed(ctx, tsm, item, false);
-            return;
-        }
-
-        if (have > this.mineLastCount) {
-            this.mineLastCount = have;
-            this.mineStallTicks = 0;
-        } else if (++this.mineStallTicks > Configs.BaritoneSettings.MINING_STALL_TICKS.getIntegerValue()) {
-            // 挖不到东西：先换同一物品的另一种方块（铁矿 → 深层铁矿），都换完了才认输。
-            // 阈值可配置——固定等一分钟在"根本不存在这种方块"时纯属浪费。
-            this.baritone.cancelMining();
-            List<String> blocks = this.mineSources;
-            if (this.mineSourceIndex + 1 < blocks.size()) {
-                this.mineSourceIndex++;
-                this.mineStallTicks = 0;
-                this.mineLastCount = have;
-                this.baritone.mine(blocks.get(this.mineSourceIndex), 0);
-                return;
+        MiningAttempt.Decision decision = miningAttempt.tick(ctx.client.player.blockPosition(), ctx.countAccounted(item),
+                baritone::isMining);
+        switch (decision) {
+            case CONTINUE -> { }
+            case SWITCH_SOURCE -> {
+                baritone.cancelMining();
+                baritone.mine(miningAttempt.currentSource(), 0);
             }
-            afterGatherFailed(ctx, tsm, item, false);
+            case SATISFIED -> {
+                baritone.cancelMining();
+                onSubItemDone(ctx, gatherer);
+            }
+            case EXHAUSTED -> {
+                baritone.cancelMining();
+                trySubRecipe(ctx, gatherer, item);
+            }
+            // Baritone 已自行停止，不再取消一次。
+            case STOPPED -> trySubRecipe(ctx, gatherer, item);
         }
     }
 
@@ -1095,12 +1054,7 @@ public final class RawMaterialTask {
         this.dispatchedNeed = 0;
         this.dispatchedTarget = 0;
         this.dispatchedIsRoot = false;
-        this.mineLastCount = 0;
-        this.mineStallTicks = 0;
-        this.mineSourceIndex = 0;
-        this.mineSources = List.of();
-        this.mineOrigin = null;
-        this.mineAttemptTicks = 0;
+        miningAttempt = null;
         this.craftingWarned = false;
         this.unobtainableWarned.clear();
     }

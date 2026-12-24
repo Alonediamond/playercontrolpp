@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,6 +28,7 @@ public final class StorageRegression {
         StorageRegression test = new StorageRegression();
         test.supply();
         test.delivery();
+        test.fixedAcquisition();
         test.verifyBothSlots();
         test.temporarySettings();
         return test.checks;
@@ -40,6 +42,29 @@ public final class StorageRegression {
         check(BoxSupplyPlan.boxesNeeded(200, 0, 6) == 0, "留出六格操作空间");
         check(BoxSupplyPlan.boxesNeeded(200, 0, 7) == 1, "最多取到保留格边界");
         check(BoxSupplyPlan.boxesNeeded(5_000_000_000L, 1, 36) == 18, "大量需求不溢出且占用不超过空格的一半");
+    }
+
+    private void fixedAcquisition() {
+        Map<Item, Integer> plain = new HashMap<>();
+        plain.put(Items.STONE, 12);
+        BlockPos.MutableBlockPos source = new BlockPos.MutableBlockPos(3, 4, 5);
+        // 只验证数量，不打开世界里的真实菜单。
+        LooseAcquisition acquisition = new LooseAcquisition(null, source, Map.of(Items.STONE, 5, Items.DIRT, 2),
+                item -> plain.getOrDefault(item, 0));
+        source.set(0, 0, 0);
+        check(acquisition.source().equals(new BlockPos(3, 4, 5)), "绑定位置不随原游标移动");
+        check(acquisition.gaps().equals(Map.of(Items.STONE, 5, Items.DIRT, 2)), "只取相对初始散装的新增量");
+        acquisition.spend(Items.STONE, 3);
+        plain.put(Items.STONE, 16);
+        check(acquisition.gaps().get(Items.STONE) == 1, "额外入包可缩小本步缺口");
+        plain.put(Items.STONE, 10);
+        check(acquisition.gaps().equals(Map.of(Items.STONE, 2, Items.DIRT, 2)), "回滚不恢复额度，其他材料独立记账");
+        acquisition.spend(Items.STONE, 2);
+        acquisition.spend(Items.DIRT, 2);
+        plain.put(Items.DIRT, 2);
+        check(acquisition.gaps().isEmpty() && !acquisition.satisfied(), "点击额度耗尽不代表已经取齐");
+        plain.put(Items.STONE, 17);
+        check(acquisition.satisfied(), "后续同步确实到货才能推进");
     }
 
     private void delivery() {

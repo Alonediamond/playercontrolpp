@@ -1,10 +1,10 @@
 package com.alonediamond.playercontrolpp.mixin.compat.litematica;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.PlayerCompat;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.PlacementBounds;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.SelectionBounds;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.materials.MaterialListBase;
@@ -128,7 +128,7 @@ public abstract class LitematicaIntegrationImpl {
                     .thenComparingInt(box -> box.max().getZ()));
             return List.copyOf(result);
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to read Litematica placement regions", e);
+            ModLog.debug("Unable to read Litematica placement regions", e);
             return List.of();
         }
     }
@@ -204,7 +204,7 @@ public abstract class LitematicaIntegrationImpl {
             }
             return result;
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to read Litematica's current area selection", e);
+            ModLog.debug("Unable to read Litematica's current area selection", e);
             return List.of();
         }
     }
@@ -258,7 +258,7 @@ public abstract class LitematicaIntegrationImpl {
             }
             return result;
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to read the Litematica material list", e);
+            ModLog.debug("Unable to read the Litematica material list", e);
             return List.of();
         }
     }

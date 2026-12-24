@@ -3,7 +3,7 @@ package com.alonediamond.playercontrolpp.feature.automaterial.restock;
 
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.SelectionBounds;
 import net.minecraft.core.BlockPos;
-import com.alonediamond.playercontrolpp.config.BuildMatchMode;
+import com.alonediamond.playercontrolpp.config.choice.BuildMatchMode;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;

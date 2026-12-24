@@ -90,7 +90,12 @@ public final class ManualRawMaterialPlanRegression {
             check(amount(queue.activeBatch().targets(), Items.OAK_LOG) == 6
                     && first.amount("minecraft:oak_planks") == 4,
                     "仅备原料只替换运行目标，不改批次定义");
+            queue.failActiveBatch("no_container");
             held.put(Items.OAK_LOG, 6);
+            check(queue.resume(item -> held.getOrDefault(item, 0))
+                    && amount(queue.activeBatch().targets(), Items.OAK_LOG) == 6
+                    && amount(queue.activeBatch().targets(), Items.OAK_PLANKS) == 10,
+                    "仅备原料暂停后恢复仍使用原料目标与原成品基线，不重复追加");
             check(queue.completeActiveBatch(item -> held.getOrDefault(item, 0))
                     && queue.activeIndex() == 1
                     && amount(queue.activeBatch().targets(), Items.OAK_LOG) == 6

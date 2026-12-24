@@ -1,7 +1,7 @@
 package com.alonediamond.playercontrolpp.feature;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
@@ -17,11 +17,23 @@ import java.util.List;
 public final class FeatureRegistry {
 
     private static final List<ClientFeature> FEATURES = new ArrayList<>();
+    private static final List<ClientFeature> CONTAINER_TASKS = new ArrayList<>();
 
     private FeatureRegistry() {}
 
     public static void register(ClientFeature feature) {
         FEATURES.add(feature);
+    }
+
+    /** 只给需要独占容器的任务登记互斥关系，tick 仍按原注册顺序执行一次。 */
+    public static void registerContainerTask(ClientFeature feature) {
+        register(feature);
+        CONTAINER_TASKS.add(feature);
+    }
+
+    /** 各入口先处理自身的停止操作，启动前再检查其他任务，无需维护额外的占用标志。 */
+    public static boolean containerTaskActive() {
+        return anyActive(CONTAINER_TASKS);
     }
 
     public static void tickAll(Minecraft mc) {
@@ -33,7 +45,7 @@ public final class FeatureRegistry {
                 feature.onClientTick(mc);
                 stopped |= wasActive && !feature.isActive();
             } catch (Exception e) {
-                Playercontrolpp.LOGGER.error("功能 {} 在客户端 tick 中抛出异常",
+                ModLog.error("功能 {} 在客户端 tick 中抛出异常",
                         feature.getClass().getName(), e);
             }
         }
@@ -48,7 +60,7 @@ public final class FeatureRegistry {
                 feature.onWorldChange();
                 stopped |= wasActive && !feature.isActive();
             } catch (Exception e) {
-                Playercontrolpp.LOGGER.error("功能 {} 在世界切换中抛出异常",
+                ModLog.error("功能 {} 在世界切换中抛出异常",
                         feature.getClass().getName(), e);
             }
         }
@@ -59,7 +71,11 @@ public final class FeatureRegistry {
 
     /** @return 是否有任一已注册功能自报正在运行。 */
     public static boolean anyActive() {
-        for (ClientFeature feature : FEATURES) {
+        return anyActive(FEATURES);
+    }
+
+    private static boolean anyActive(List<ClientFeature> features) {
+        for (ClientFeature feature : features) {
             if (feature.isActive()) return true;
         }
         return false;

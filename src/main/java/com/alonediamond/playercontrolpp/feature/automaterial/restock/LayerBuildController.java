@@ -1,7 +1,7 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.restock;
 
-import com.alonediamond.playercontrolpp.config.BuildLayerMode;
-import com.alonediamond.playercontrolpp.config.BuildMatchMode;
+import com.alonediamond.playercontrolpp.config.choice.BuildLayerMode;
+import com.alonediamond.playercontrolpp.config.choice.BuildMatchMode;
 import com.alonediamond.playercontrolpp.config.Configs;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration.SelectionBounds;

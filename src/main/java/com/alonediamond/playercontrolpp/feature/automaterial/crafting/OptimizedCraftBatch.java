@@ -1,14 +1,13 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.crafting;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes.SolverRecipe;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes.SolverSnapshot;
 import com.alonediamond.playercontrolpp.compat.RegistryCompat;
 import com.alonediamond.playercontrolpp.compat.WorldMarkScope;
 import com.alonediamond.playercontrolpp.config.Configs.BaritoneSettings;
-import com.alonediamond.playercontrolpp.config.CraftStationSource;
-import com.alonediamond.playercontrolpp.config.RawMaterialMode;
+import com.alonediamond.playercontrolpp.config.choice.CraftStationSource;
+import com.alonediamond.playercontrolpp.config.choice.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.GatherContext;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.CachedContainerSource;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
@@ -25,6 +24,7 @@ import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration.RawNode;
 import com.alonediamond.playercontrolpp.inventory.InventoryCounts;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -129,6 +129,12 @@ final class OptimizedCraftBatch {
     private final List<SupplyModel.Goal> goals = new ArrayList<>();
     private final Map<String, Long> totals = new HashMap<>();
     private Map<Item, Integer> targets;
+
+    String debugStatus() {
+        String progress = future == null ? "CAPTURE" : future.state().name();
+        return "OptimizedCraftBatch=" + progress + " wholeOrder=" + wholeOrder
+                + " recipes=" + modelRecipes.size() + " sources=" + stock.size() + " candidate=" + (candidate.get() != null);
+    }
 
     OptimizedCraftBatch(GatherContext ctx, Item root, RawNode tree, int target, Set<BlockPos> excluded) {
         this(ctx, root, tree, target, excluded, null, null);
@@ -249,9 +255,9 @@ final class OptimizedCraftBatch {
     boolean partialDelivery() { return partialDelivery; }
 
     boolean isComplete(GatherContext ctx) {
-        if (targets == null) return ctx.countHeld(root) >= target;
+        if (targets == null) return ctx.countAccounted(root) >= target;
         Map<Item, Integer> delivery = partialDelivery ? promised : targets;
-        return delivery.entrySet().stream().allMatch(entry -> ctx.countHeld(entry.getKey()) >= entry.getValue());
+        return delivery.entrySet().stream().allMatch(entry -> ctx.countAccounted(entry.getKey()) >= entry.getValue());
     }
 
     Set<Item> targetItems() {
@@ -280,7 +286,7 @@ final class OptimizedCraftBatch {
             List<MaterialItemEntry> candidates = ctx.requirements.entries().stream()
                     .filter(entry -> !traceStops.contains(entry.item) && !ctx.tracedItems.contains(entry.item))
                     .toList();
-            targets = windowTargets(root, target, candidates, item -> recipes.recipesFor(id(item)), ctx::countHeld);
+            targets = windowTargets(root, target, candidates, item -> recipes.recipesFor(id(item)), ctx::countAccounted);
             for (Item item : targets.keySet()) enqueue(id(item), 0);
         }
         if (!checkingFinished && wholeCapture == null && !graph.isEmpty()) {
@@ -300,16 +306,16 @@ final class OptimizedCraftBatch {
 
     /** 共用固定原料的小目标放入同一窗口，保持当前目标优先并限制窗口的总缺口。 */
     static Map<Item, Integer> windowTargets(Item root, int target, List<MaterialItemEntry> candidates,
-                                           Function<Item, List<SolverRecipe>> recipes, ToIntFunction<Item> held) {
+                                           Function<Item, List<SolverRecipe>> recipes, ToIntFunction<Item> accounted) {
         Map<Item, Integer> selected = new LinkedHashMap<>();
         selected.put(root, target);
-        int room = MAX_OUTPUT_PER_WINDOW - Math.max(0, target - held.applyAsInt(root));
+        int room = MAX_OUTPUT_PER_WINDOW - Math.max(0, target - accounted.applyAsInt(root));
         if (room <= 0) return selected;
         Set<String> required = fixedInputs(recipes.apply(root));
         if (required.isEmpty()) return selected;
         for (MaterialItemEntry candidate : candidates) {
             if (candidate.item == root || Collections.disjoint(required, fixedInputs(recipes.apply(candidate.item)))) continue;
-            int gap = candidate.neededCount - held.applyAsInt(candidate.item);
+            int gap = candidate.neededCount - accounted.applyAsInt(candidate.item);
             if (gap <= 0 || gap > room) continue;
             selected.put(candidate.item, candidate.neededCount);
             room -= gap;
@@ -534,7 +540,7 @@ final class OptimizedCraftBatch {
         } else if (!future.isDone()) {
             return Progress.PENDING;
         } else if (future.state() == Future.State.FAILED) {
-            Playercontrolpp.LOGGER.warn("Raw material solver failed", future.exceptionNow());
+            ModLog.warn("Raw material solver failed", future.exceptionNow());
             return Progress.UNAVAILABLE;
         } else if (future.state() == Future.State.SUCCESS) {
             delivery = future.resultNow();

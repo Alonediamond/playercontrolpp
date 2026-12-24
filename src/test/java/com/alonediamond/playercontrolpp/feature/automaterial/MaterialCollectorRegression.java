@@ -12,12 +12,15 @@ import com.alonediamond.playercontrolpp.feature.automaterial.crafting.Stonecutte
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialQueueRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualRawMaterialPlanRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
+import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningAttemptRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.mining.MiningSnapshotSearchRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.LayerBuildControllerRegression;
+import com.alonediamond.playercontrolpp.feature.automaterial.restock.RestockCycleRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.RecoveryRegression;
 import com.alonediamond.playercontrolpp.feature.automaterial.solver.SupplySolverRegression;
 import com.alonediamond.playercontrolpp.gui.ConfigSearchRegression;
 import com.alonediamond.playercontrolpp.inventory.shulker.ShulkerStorageCapacityRegression;
+import com.alonediamond.playercontrolpp.util.ModLogRegression;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
@@ -108,17 +111,20 @@ public final class MaterialCollectorRegression {
         checks += RawMaterialPlanRegression.run();
         checks += CraftBatchActionsRegression.run();
         checks += CachedLooseStockRegression.run();
+        checks += ModLogRegression.run();
         checks += ManualMaterialQueueRegression.run();
         checks += RecipeAllocationRegression.run();
         checks += StonecutterBatchRegression.run();
         checks += SupplySolverRegression.run();
         checks += CraftingRecipesRegression.run();
         checks += LayerBuildControllerRegression.run();
+        checks += RestockCycleRegression.run();
         checks += SecondsConfigOptionRegression.run();
         checks += ConfigRegistrationRegression.run();
         checks += ConfigSearchRegression.run();
         checks += ShulkerStorageCapacityRegression.run();
         checks += MiningSnapshotSearchRegression.run();
+        checks += MiningAttemptRegression.run();
         checks += ManualRawMaterialPlanRegression.run();
         checks += CraftingRecipesRegression.runVanillaPistons();
     }

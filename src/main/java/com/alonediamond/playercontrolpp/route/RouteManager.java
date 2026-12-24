@@ -1,8 +1,8 @@
 package com.alonediamond.playercontrolpp.route;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.MaLiLibCompat;
 import com.alonediamond.playercontrolpp.util.AtomicFiles;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -108,7 +108,7 @@ public class RouteManager {
             }
         } catch (Exception e) {
             Path quarantined = AtomicFiles.quarantine(configFile);
-            Playercontrolpp.LOGGER.warn("Failed to read routes; moved the file to {}",
+            ModLog.warn("Failed to read routes; moved the file to {}",
                     quarantined != null ? quarantined.getFileName() : "(move failed)", e);
             return;
         }
@@ -135,7 +135,7 @@ public class RouteManager {
             AtomicFiles.writeString(configFile,
                     new GsonBuilder().setPrettyPrinting().create().toJson(root));
         } catch (IOException e) {
-            Playercontrolpp.LOGGER.warn("Failed to save routes", e);
+            ModLog.warn("Failed to save routes", e);
         }
     }
 

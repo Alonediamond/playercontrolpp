@@ -1,10 +1,10 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.manual;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.MaLiLibCompat;
 import com.alonediamond.playercontrolpp.compat.RegistryCompat;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
 import com.alonediamond.playercontrolpp.util.AtomicFiles;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -112,7 +112,7 @@ public final class ManualMaterialQueue {
         if (Files.isDirectory(file)) {
             loaded = true;
             loadFailed = true;
-            Playercontrolpp.LOGGER.warn("Manual materials path is a directory: {}", file);
+            ModLog.warn("Manual materials path is a directory: {}", file);
             return;
         }
         List<ManualMaterialBatch> parsed = new ArrayList<>();
@@ -138,7 +138,7 @@ public final class ManualMaterialQueue {
             }
         } catch (Exception e) {
             Path quarantined = AtomicFiles.quarantine(file);
-            Playercontrolpp.LOGGER.warn("Failed to read manual materials; moved file to {}",
+            ModLog.warn("Failed to read manual materials; moved file to {}",
                     quarantined == null ? "(move failed)" : quarantined.getFileName(), e);
             // 无法隔离时禁止后续保存覆盖原文件；隔离成功则允许创建新的定义文件。
             loadFailed = quarantined == null;
@@ -175,13 +175,13 @@ public final class ManualMaterialQueue {
             AtomicFiles.writeString(file(), new GsonBuilder().setPrettyPrinting().create().toJson(root));
             return true;
         } catch (IOException e) {
-            Playercontrolpp.LOGGER.warn("Failed to save manual materials", e);
+            ModLog.warn("Failed to save manual materials", e);
             return false;
         }
     }
 
     /** 从第一批开始。空批次跳过；无可执行批次则返回 false。 */
-    public boolean start(ToIntFunction<Item> countHeld) {
+    public boolean start(ToIntFunction<Item> countAccounted) {
         load();
         if (state == State.RUNNING || state == State.PAUSED) return false;
         state = State.IDLE;
@@ -189,28 +189,28 @@ public final class ManualMaterialQueue {
         activeBatch = null;
         failure = null;
         completedTargets.clear();
-        return activateNext(0, countHeld) && state == State.RUNNING;
+        return activateNext(0, countAccounted) && state == State.RUNNING;
     }
 
     /** 失败后停在原批次，保留原基线；完成时才重新快照下一批。 */
-    public boolean resume(ToIntFunction<Item> countHeld) {
+    public boolean resume(ToIntFunction<Item> countAccounted) {
         if (state != State.PAUSED) return false;
-        if (activeBatch == null) return activateNext(activeIndex, countHeld);
+        if (activeBatch == null) return activateNext(activeIndex, countAccounted);
         state = State.RUNNING;
         failure = null;
         return true;
     }
 
     /** 返回 true 表示本批已完成；下一批目标会在同一调用中建立。 */
-    public boolean completeActiveBatch(ToIntFunction<Item> countHeld) {
+    public boolean completeActiveBatch(ToIntFunction<Item> countAccounted) {
         if (state != State.RUNNING || activeBatch == null) return false;
         for (MaterialItemEntry entry : activeBatch.targets()) {
-            if (countHeld.applyAsInt(entry.item) < entry.neededCount) return false;
+            if (countAccounted.applyAsInt(entry.item) < entry.neededCount) return false;
         }
         for (MaterialItemEntry entry : activeBatch.targets()) {
             completedTargets.merge(entry.item, entry.neededCount, Math::max);
         }
-        return activateNext(activeIndex + 1, countHeld);
+        return activateNext(activeIndex + 1, countAccounted);
     }
 
     public void failActiveBatch(String reason) {
@@ -228,7 +228,7 @@ public final class ManualMaterialQueue {
         completedTargets.clear();
     }
 
-    private boolean activateNext(int from, ToIntFunction<Item> countHeld) {
+    private boolean activateNext(int from, ToIntFunction<Item> countAccounted) {
         for (int i = from; i < batches.size(); i++) {
             ManualMaterialBatch batch = batches.get(i);
             if (batch.isEmpty()) continue;
@@ -244,15 +244,15 @@ public final class ManualMaterialQueue {
                     failure = "unknown_item: " + row.getKey();
                     return false;
                 }
-                int held = Math.max(completedTargets.getOrDefault(item, 0), Math.max(0, countHeld.applyAsInt(item)));
-                if (held > Integer.MAX_VALUE - row.getValue()) {
+                int baseline = Math.max(completedTargets.getOrDefault(item, 0), Math.max(0, countAccounted.applyAsInt(item)));
+                if (baseline > Integer.MAX_VALUE - row.getValue()) {
                     activeIndex = i;
                     activeBatch = null;
                     state = State.PAUSED;
                     failure = "target_overflow: " + row.getKey();
                     return false;
                 }
-                int target = (int) Math.min(Integer.MAX_VALUE, (long) held + row.getValue());
+                int target = (int) Math.min(Integer.MAX_VALUE, (long) baseline + row.getValue());
                 totals.merge(item, target, Math::max);
             }
             List<MaterialItemEntry> targets = new ArrayList<>();

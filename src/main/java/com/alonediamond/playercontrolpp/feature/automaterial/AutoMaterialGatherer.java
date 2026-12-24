@@ -1,19 +1,15 @@
 package com.alonediamond.playercontrolpp.feature.automaterial;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.CraftingRecipes;
 import com.alonediamond.playercontrolpp.config.Configs;
-import com.alonediamond.playercontrolpp.config.MaterialSource;
-import com.alonediamond.playercontrolpp.config.RawMaterialMode;
-import com.alonediamond.playercontrolpp.feature.AutoCacheNearbyContainersFeature;
+import com.alonediamond.playercontrolpp.config.choice.MaterialSource;
+import com.alonediamond.playercontrolpp.config.choice.RawMaterialMode;
 import com.alonediamond.playercontrolpp.feature.ClientFeature;
 import com.alonediamond.playercontrolpp.feature.ContainerHighlightFeature;
-import com.alonediamond.playercontrolpp.feature.SchematicSelectionContainerCacheFeature;
+import com.alonediamond.playercontrolpp.feature.FeatureRegistry;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ContainerOpener;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ContainerSearcher;
 import com.alonediamond.playercontrolpp.feature.automaterial.container.ItemTransferExecutor;
-import com.alonediamond.playercontrolpp.feature.automaterial.container.MarkedStorageTrip.Purpose;
-import com.alonediamond.playercontrolpp.feature.automaterial.container.MarkedStorageTrip;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RawMaterialTask;
 import com.alonediamond.playercontrolpp.feature.automaterial.crafting.RemainderStock;
 import com.alonediamond.playercontrolpp.feature.automaterial.manual.ManualMaterialBatch;
@@ -24,7 +20,6 @@ import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialIt
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialListReader;
 import com.alonediamond.playercontrolpp.feature.automaterial.mining.KnownMiningSurvey;
 import com.alonediamond.playercontrolpp.feature.automaterial.navigation.BaritonePathingController;
-import com.alonediamond.playercontrolpp.feature.automaterial.restock.AutoRestockFeature;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.MixedBoxReturn;
 import com.alonediamond.playercontrolpp.feature.automaterial.shulker.ShulkerBoxAccess;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
@@ -34,12 +29,12 @@ import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
 import com.alonediamond.playercontrolpp.mixin.PlayercontrolppMixinPlugin;
 import com.alonediamond.playercontrolpp.util.MessageUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 
 import java.util.List;
 import java.util.Map;
@@ -55,17 +50,10 @@ public final class AutoMaterialGatherer implements ClientFeature {
     private boolean active;
     private boolean manualRun;
     private ManualPreparationMode manualPreparationMode = ManualPreparationMode.DIRECT;
+    private final ManualMaterialQueue manualQueue = ManualMaterialQueue.getInstance();
+    /** 仅当前自选批次的临时配方树，失败暂停时保留。目标总量统一从队列的活动批次读取。 */
     private ManualRawMaterialPlan rawPreparation;
-    private boolean preparingRaw;
-    private List<MaterialItemEntry> rawPreparationTargets = List.of();
-    private final ManualMaterialQueue manualQueue =
-            ManualMaterialQueue.getInstance();
     private int currentItemIndex;
-    private int requiredStorageStartCount = -1;
-    /**
-     * 存盒结束后再等几 tick，让服务端的物品栏更新先到，再去数手上真正有多少。
-     */
-    private static final int STORAGE_SYNC_TICKS = 15;
 
     private final GatherContext ctx;
     private final MaterialListReader materialReader = new MaterialListReader();
@@ -78,21 +66,8 @@ public final class AutoMaterialGatherer implements ClientFeature {
     /** 追溯的两个前提只在第一次用到时检查一次，之后沿用结论。 */
     private boolean rawMaterialPrereqChecked;
     private boolean rawMaterialPrereqOk;
-    /** 追溯失败后要先把这轮收集到的原材料存进潜影盒。 */
-    private boolean pendingTraceStorage;
-    /** 这趟存盒是被"追溯失败"触发的：存完之后直接推进到下一个物品，不要拿旧目标重判。 */
-    private boolean resumeNextItemAfterStorage;
-    /** 这趟存盒只是"顺手收一下"：找不到盒子时跳过即可，不要停掉整轮备货。 */
-    private boolean voluntaryStorage;
-    private boolean initialStorageDone;
-    private boolean supplyChecked;
-    private boolean finalPackingChecked;
-    private boolean deliveryChecked;
-    private final MarkedStorageTrip storageTrip = new MarkedStorageTrip();
+    private final GatherStorage storage;
 
-    /** 存盒后的「同步并核对」还没做完时为 true。 */
-    private boolean pendingStorageDone;
-    private int storageSyncTicks;
     /** FAILED 转换没给原因时的兜底文案。 */
     private static final String DEFAULT_FAILURE_KEY = "playercontrolpp.message.baritone.pathing_stuck";
 
@@ -102,6 +77,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
         pathingController = new BaritonePathingController(BaritoneIntegration.getInstance());
         containerOpener = new ContainerOpener();
         shulkerAccess = new ShulkerBoxAccess();
+        storage = new GatherStorage(ctx, shulkerAccess);
         rawMaterialTask = new RawMaterialTask(shulkerAccess);
         transferExecutor = new ItemTransferExecutor(shulkerAccess);
     }
@@ -109,6 +85,21 @@ public final class AutoMaterialGatherer implements ClientFeature {
     public static AutoMaterialGatherer getInstance() { return INSTANCE; }
 
     public State getState() { return state; }
+
+    /** 给调试器的只读观察入口。子任务运行时主状态会停留在上一个采集阶段。 */
+    public String debugStatus() {
+        if (!active) return "AutoMaterialGatherer=" + state;
+        String status = "AutoMaterialGatherer=" + state + " item=" + ctx.targetItem() + " target=" + ctx.targetTotal();
+        if (storage.tripActive() || storage.syncing() || storage.tracePackingRequested()) {
+            status += " " + storage.debugStatus();
+        }
+        if (shulkerAccess.isActive()) status += " " + shulkerAccess.debugStatus();
+        if (rawMaterialTask.isActive()) status += " " + rawMaterialTask.debugStatus();
+        if (ctx.looseAcquisition() != null) status += " source=" + ctx.looseAcquisition().source();
+        if (ctx.mixedBoxReturnClosing) status += " MixedBoxReturn=VERIFY";
+        return status + " transferCooldown=" + ctx.transferCooldown;
+    }
+
     public ManualPreparationMode manualPreparationMode() { return manualPreparationMode; }
 
     @Override
@@ -118,9 +109,8 @@ public final class AutoMaterialGatherer implements ClientFeature {
         if (active) {
             stop();
             return false;
-        } else {
-            return start();
         }
+        return start();
     }
 
     private boolean start() { return start(false, false, ManualPreparationMode.DIRECT); }
@@ -149,9 +139,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
             return false;
         }
 
-        if (AutoRestockFeature.getInstance().isActive()
-                || AutoCacheNearbyContainersFeature.isEnabled()
-                || SchematicSelectionContainerCacheFeature.isActive()) {
+        if (FeatureRegistry.containerTaskActive()) {
             MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.busy");
             return false;
         }
@@ -165,9 +153,9 @@ public final class AutoMaterialGatherer implements ClientFeature {
         if (!resume) {
             ctx.delivery.begin(ctx.client.player.getInventory()::getItem);
             manualPreparationMode = preparationMode;
-            clearRawPreparation();
+            rawPreparation = null;
         }
-        if (manual && !(resume ? manualQueue.resume(ctx::countHeld) : manualQueue.start(ctx::countHeld))) {
+        if (manual && !(resume ? manualQueue.resume(ctx::countAccounted) : manualQueue.start(ctx::countAccounted))) {
             MessageUtil.sendActionBar(ctx.client, manualQueue.state() == ManualMaterialQueue.State.PAUSED
                     ? "playercontrolpp.message.baritone.manual_paused" : "playercontrolpp.message.baritone.manual_empty");
             return false;
@@ -187,7 +175,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
     public void stop() {
         if (manualRun) manualQueue.stop();
         ctx.delivery.clear();
-        clearRawPreparation();
+        rawPreparation = null;
         MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.stopped");
         if (active) setState(State.STOPPED);
     }
@@ -195,24 +183,27 @@ public final class AutoMaterialGatherer implements ClientFeature {
     @Override
     public void onClientTick(Minecraft mc) {
         ctx.client = mc;
-        if (active) {
-            BlockPos target = storageTrip.isActive() ? storageTrip.target() : rawMaterialTask.targetPosition();
-            if (shulkerAccess.isActive()) target = shulkerAccess.recoveryTarget();
-            if (target == null && !storageTrip.isActive() && !shulkerAccess.isActive() && !rawMaterialTask.ownsFlow()) {
-                if (state == State.PATHING && ctx.currentPosIndex < ctx.foundPositions.size()) {
-                    target = ctx.foundPositions.get(ctx.currentPosIndex);
-                } else if (state == State.OPENING_CONTAINER || state == State.TRANSFERRING_ITEM) {
-                    target = ctx.currentContainerTarget;
-                }
-            }
-            ContainerHighlightFeature.getInstance().setGatherTarget(target);
-        }
+        if (!active) return;
+        ContainerHighlightFeature.getInstance().setGatherTarget(highlightTarget());
         try {
             tickTask();
         } catch (Exception e) {
-            Playercontrolpp.LOGGER.error("Auto material task failed", e);
+            ModLog.error("Auto material task failed at {} for {}", state, ctx.targetItem(), e);
             setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
         }
+    }
+
+    /** 子任务接管时即使暂无目标，也不给上一个取料箱的高亮续期。 */
+    private BlockPos highlightTarget() {
+        if (shulkerAccess.isActive()) return shulkerAccess.recoveryTarget();
+        if (storage.tripActive()) return storage.target();
+        BlockPos workstation = rawMaterialTask.targetPosition();
+        if (workstation != null || rawMaterialTask.ownsFlow()) return workstation;
+        if (state == State.PATHING && ctx.currentPosIndex < ctx.foundPositions.size()) {
+            return ctx.foundPositions.get(ctx.currentPosIndex);
+        }
+        if (state == State.OPENING_CONTAINER || state == State.TRANSFERRING_ITEM) return ctx.currentContainerTarget;
+        return null;
     }
 
     @Override
@@ -220,7 +211,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
         CraftingRecipes.clearCache();
         ctx.delivery.clear();
         manualQueue.stop();
-        clearRawPreparation();
+        rawPreparation = null;
         if (active) {
             setState(State.STOPPED);
         }
@@ -244,13 +235,9 @@ public final class AutoMaterialGatherer implements ClientFeature {
                 setState(State.STOPPED);
                 return;
             }
-            ctx.requirements.replaceWith(result.items());
-            currentItemIndex = 0;
-            if (startInitialStorage()) return;
-            // NEXT_ITEM 会跳过已满足条目，满包且材料已齐也能正常结束。
-            setState(State.NEXT_ITEM);
+            beginBatch(result.items());
         } catch (Exception e) {
-            Playercontrolpp.LOGGER.warn("Unable to read material requirements", e);
+            ModLog.warn("Unable to read material requirements", e);
             MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.analyze_error", e.toString());
             setState(State.STOPPED);
         }
@@ -269,21 +256,23 @@ public final class AutoMaterialGatherer implements ClientFeature {
                 setState(State.STOPPED, "playercontrolpp.message.baritone.manual_raw_unsupported");
                 return;
             }
-            boolean rawOnly = manualPreparationMode == ManualPreparationMode.RAW_ONLY;
-            List<MaterialItemEntry> targets = List.of();
-            if (rawOnly) {
-                Map<Item, Integer> reserves = ManualRawMaterialPlan.reserves(definition, batch.targets(), manualQueue.completedTargets());
-                targets = analyzed.rawOnlyTargets(reserves, ctx::countHeld);
-                manualQueue.replaceActiveTargets(targets);
+            if (manualPreparationMode == ManualPreparationMode.RAW_ONLY) {
+                Map<Item, Integer> reserves = ManualRawMaterialPlan.reserves(
+                        definition, batch.targets(), manualQueue.completedTargets());
+                manualQueue.replaceActiveTargets(analyzed.rawOnlyTargets(reserves, ctx::countAccounted));
             }
             // 分析与数量校验全部成功后才发布，恢复时不能把半成品计划当成完成的快照。
             rawPreparation = analyzed;
-            rawPreparationTargets = targets;
-            preparingRaw = rawOnly;
         }
-        ctx.requirements.replaceWith(preparingRaw ? rawPreparationTargets : batch.targets());
+        // RAW_ONLY 会替换活动批次，首次运行和暂停后恢复都读替换后的目标。
+        beginBatch(manualQueue.activeBatch().targets());
+    }
+
+    private void beginBatch(List<MaterialItemEntry> targets) {
+        ctx.requirements.replaceWith(targets);
         currentItemIndex = 0;
-        if (!startInitialStorage()) setState(State.NEXT_ITEM);
+        // NEXT_ITEM 会跳过已满足条目，满包且材料已齐也能正常结束。
+        if (!storage.beginBatch()) setState(State.NEXT_ITEM);
     }
 
     /** 换到下一个缺失物品，或者结束。 */
@@ -294,12 +283,12 @@ public final class AutoMaterialGatherer implements ClientFeature {
         // 开箱时可能顺带取齐其他条目，直接跳过它们，避免重复搜索。
         while (currentItemIndex < ctx.requirements.entries().size()) {
             MaterialItemEntry candidate = ctx.requirements.entries().get(currentItemIndex);
-            if (ctx.countHeld(candidate.item) < candidate.neededCount) break;
+            if (ctx.countAccounted(candidate.item) < candidate.neededCount) break;
             currentItemIndex++;
         }
 
         if (currentItemIndex >= ctx.requirements.entries().size()) {
-            if (finishStorage()) return;
+            if (storage.finishBatch()) return;
             if (manualRun && completeManualBatch()) return;
             setState(State.COMPLETED);
             return;
@@ -307,39 +296,42 @@ public final class AutoMaterialGatherer implements ClientFeature {
 
         MaterialItemEntry entry = ctx.requirements.entries().get(currentItemIndex);
         ctx.setTarget(entry.item, entry.neededCount);
-        ctx.currentPosIndex = 0;
-        ctx.chestRetryCount = 0;
-        ctx.foundPositions.clear();
-        // 对上一件物品空手的容器，对这一件可能还有货。
-        ctx.exhaustedPositions.clear();
+        ctx.resetTargetSearch();
 
-        if (ctx.countHeld(ctx.targetItem()) >= ctx.targetTotal()) {
+        if (ctx.countAccounted(ctx.targetItem()) >= ctx.targetTotal()) {
             onCurrentTargetSatisfied();
             return;
         }
 
         if (wantsWholeOrder()) {
-            if (ctx.client.player.isCreative() || ctx.client.player.isSpectator() || !checkRawMaterialPrerequisites()) {
-                try {
-                    continueWithRemainder(RemainderStock.withoutSnapshot(ctx), "unsupported");
-                } catch (IllegalArgumentException invalid) {
-                    setState(State.STOPPED, "playercontrolpp.message.baritone.raw_material_solver_whole_floors");
-                }
-                return;
-            }
-            rawMaterialTask.startWholeOrder(ctx, manualRun ? manualQueue.completedTargets() : Map.of());
+            startWholeOrderOrFallback();
             return;
         }
-        if (ctx.remainderStock == null && manualRun && manualPreparationMode == ManualPreparationMode.RAW_THEN_CRAFT
-                && !preparingRaw && tryStartRawMaterialTask()) return;
+        if (ctx.remainderStock == null && isManualCraftBatch() && tryStartRawMaterialTask()) return;
         setState(State.SEARCHING);
     }
 
+    private boolean isManualCraftBatch() {
+        return manualRun && manualPreparationMode == ManualPreparationMode.RAW_THEN_CRAFT;
+    }
+
     private boolean wantsWholeOrder() {
-        return ctx.remainderStock == null && Configs.BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()
-                && Configs.BaritoneSettings.SOLVE_WHOLE_LIST.getBooleanValue()
-                && (manualRun ? manualPreparationMode == ManualPreparationMode.RAW_THEN_CRAFT
-                : Configs.BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue() != RawMaterialMode.DISABLED);
+        if (ctx.remainderStock != null || !Configs.BaritoneSettings.USE_SUPPLY_SOLVER.getBooleanValue()
+                || !Configs.BaritoneSettings.SOLVE_WHOLE_LIST.getBooleanValue()) return false;
+        if (manualRun) return isManualCraftBatch();
+        return Configs.BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue() != RawMaterialMode.DISABLED;
+    }
+
+    private void startWholeOrderOrFallback() {
+        if (ctx.client.player.isCreative() || ctx.client.player.isSpectator() || !checkRawMaterialPrerequisites()) {
+            try {
+                continueWithRemainder(RemainderStock.withoutSnapshot(ctx), "unsupported");
+            } catch (IllegalArgumentException invalid) {
+                setState(State.STOPPED, "playercontrolpp.message.baritone.raw_material_solver_whole_floors");
+            }
+            return;
+        }
+        rawMaterialTask.startWholeOrder(ctx, manualRun ? manualQueue.completedTargets() : Map.of());
     }
 
     public void onWholeOrderFinished() {
@@ -356,19 +348,19 @@ public final class AutoMaterialGatherer implements ClientFeature {
 
     /** 只有整批满足才推进；失败批次保留原目标，供玩家补充缓存后恢复。 */
     private boolean completeManualBatch() {
-        boolean missing = ctx.requirements.entries().stream().anyMatch(entry -> ctx.countHeld(entry.item) < entry.neededCount);
+        boolean missing = ctx.requirements.entries().stream().anyMatch(entry -> ctx.countAccounted(entry.item) < entry.neededCount);
         if (missing) {
             manualQueue.failActiveBatch("incomplete");
             setState(State.STOPPED, "playercontrolpp.message.baritone.manual_paused");
             return true;
         }
-        boolean nextReady = manualQueue.completeActiveBatch(ctx::countHeld);
+        boolean nextReady = manualQueue.completeActiveBatch(ctx::countAccounted);
         if (!nextReady && manualQueue.state() == ManualMaterialQueue.State.RUNNING) {
             manualQueue.failActiveBatch("incomplete");
             setState(State.STOPPED, "playercontrolpp.message.baritone.manual_paused");
             return true;
         }
-        clearRawPreparation();
+        rawPreparation = null;
         if (manualQueue.state() == ManualMaterialQueue.State.PAUSED) {
             setState(State.STOPPED, "playercontrolpp.message.baritone.manual_paused");
             return true;
@@ -379,12 +371,6 @@ public final class AutoMaterialGatherer implements ClientFeature {
         ctx.delivery.beginBatch(ctx.client.player.getInventory()::getItem, ctx.extractionBoxSlots);
         setState(State.ANALYZING);
         return true;
-    }
-
-    private void clearRawPreparation() {
-        rawPreparation = null;
-        rawPreparationTargets = List.of();
-        preparingRaw = false;
     }
 
     /** 关闭容器后重新数一遍，然后决定推进还是换下一个位置。 */
@@ -412,22 +398,12 @@ public final class AutoMaterialGatherer implements ClientFeature {
 
     /** 每次开始新一轮备货时调用：清掉只在单轮内有效的判断与中间状态。 */
     private void resetRunState() {
-        requiredStorageStartCount = -1;
-        initialStorageDone = false;
-        supplyChecked = false;
-        finalPackingChecked = false;
-        deliveryChecked = false;
-        storageTrip.reset();
+        storage.reset();
         transferExecutor.reset();
         rawMaterialPrereqChecked = false;
         rawMaterialPrereqOk = false;
-        pendingTraceStorage = false;
-        resumeNextItemAfterStorage = false;
-        voluntaryStorage = false;
-        pendingStorageDone = false;
-        storageSyncTicks = 0;
         rawMaterialTask.cancel(ctx.client);
-        clearMixedBoxReturn();
+        ctx.clearMixedBoxReturn();
         ctx.mixedBoxReturnClosing = false;
     }
 
@@ -449,7 +425,7 @@ public final class AutoMaterialGatherer implements ClientFeature {
 
     private void finishRun() {
         long missing = ctx.requirements.entries().stream()
-                .filter(entry -> ctx.countHeld(entry.item) < entry.neededCount)
+                .filter(entry -> ctx.countAccounted(entry.item) < entry.neededCount)
                 .count();
         if (missing > 0) MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.incomplete", missing);
         else MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.completed");
@@ -485,24 +461,23 @@ public final class AutoMaterialGatherer implements ClientFeature {
     private void stopEverythingAndTasks() {
         KnownMiningSurvey.clear();
         ContainerHighlightFeature.getInstance().clearGatherTarget();
-        storageTrip.reset();
+        storage.reset();
         ctx.sourceMenu = null;
         try {
             stopEverything();
             rawMaterialTask.cancel(ctx.client);
             ctx.clearLooseAcquisition();
             shulkerAccess.cancel(ctx.client);
-            clearMixedBoxReturn();
+            ctx.clearMixedBoxReturn();
         } finally {
             BaritoneOverrides.clear();
         }
     }
 
+    /** 每个 tick 从上往下交接控制权。提前返回表示本 tick 已被对应子任务占用。 */
     private void tickTask() {
-        if (!active || ctx.client.player == null || ctx.client.level == null || ctx.client.player.isDeadOrDying()) {
-            if (active) {
-                setState(State.STOPPED);
-            }
+        if (ctx.client.player == null || ctx.client.level == null || ctx.client.player.isDeadOrDying()) {
+            setState(State.STOPPED);
             return;
         }
 
@@ -511,23 +486,32 @@ public final class AutoMaterialGatherer implements ClientFeature {
             return;
         }
 
-        if (storageTrip.isActive()) {
-            tickStorageTrip();
+        if (storage.tripActive()) {
+            handleStorageResult(storage.tickTrip());
             return;
         }
 
-        // ---- 潜影盒存取子系统（存盒 / 开盒取物 / 合成前取料）----
         if (shulkerAccess.isActive()) {
             handleShulkerAccessResult(shulkerAccess.tick(ctx));
             return;
         }
 
-        if (tickRequestedStorage()) return;
-        if (tickStorageSynchronization()) return;
-        if (rawMaterialTask.discardStaleAcquisition(ctx, this)) return;
+        if (storage.tracePackingRequested()) {
+            ctx.clearMixedBoxReturn();
+            ctx.mixedBoxReturnClosing = false;
+            pathingController.cancelPathing();
+            containerOpener.closeAnyContainer(ctx.client);
+            storage.packAfterTrace();
+            return;
+        }
+        if (storage.syncing()) {
+            handleStorageResult(storage.tickSync());
+            return;
+        }
 
-        // ---- 原材料追溯子系统：只在它需要拿主意时接管，派出去采集时让路给下面的状态 ----
-        if (rawMaterialTask.isActive() && rawMaterialTask.ownsFlow()) {
+        // 追溯派发取料后由普通采集接管，但必须先排除已失效的固定来源。
+        if (rawMaterialTask.discardStaleAcquisition(ctx, this)) return;
+        if (rawMaterialTask.ownsFlow()) {
             rawMaterialTask.tick(ctx, this);
             return;
         }
@@ -555,49 +539,16 @@ public final class AutoMaterialGatherer implements ClientFeature {
         }
     }
 
-    /** 追溯失败请求的可选整理优先于普通采集，未启动时同 tick 继续后续流程。 */
-    private boolean tickRequestedStorage() {
-        if (!pendingTraceStorage) return false;
-        pendingTraceStorage = false;
-        clearMixedBoxReturn();
-        ctx.mixedBoxReturnClosing = false;
-        pathingController.cancelPathing();
-        containerOpener.closeAnyContainer(ctx.client);
-        voluntaryStorage = true;
-        if (shulkerAccess.startStorage(ctx, true)) {
-            return true;
+    private void handleStorageResult(GatherStorage.Result result) {
+        switch (result) {
+            case WAIT -> { }
+            case NEXT_ITEM -> setState(State.NEXT_ITEM);
+            case RECHECK_TARGET -> continueAfterExtraction();
+            case RETURN_BOX -> MixedBoxReturn.start(ctx, this, containerOpener);
+            case INVENTORY_FULL -> setState(State.STOPPED, "playercontrolpp.message.baritone.inventory_full");
+            case NO_SPACE -> setState(State.STOPPED, "playercontrolpp.message.storage.no_space");
+            case INTERRUPTED -> setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
         }
-        voluntaryStorage = false;
-        return false;
-    }
-
-    /** 盒子已关闭后才核对库存，避免把客户端预测当成最终结果。 */
-    private boolean tickStorageSynchronization() {
-        if (!pendingStorageDone) return false;
-        if (storageSyncTicks < STORAGE_SYNC_TICKS) {
-            storageSyncTicks++;
-            return true;
-        }
-        pendingStorageDone = false;
-        storageSyncTicks = 0;
-        if (requiredStorageStartCount >= 0) {
-            int before = requiredStorageStartCount;
-            requiredStorageStartCount = -1;
-            if (shulkerAccess.countStorableMaterials(ctx) >= before) {
-                if (storageTrip.start(ctx, Purpose.MAKE_ROOM)) return true;
-                setState(State.STOPPED, "playercontrolpp.message.baritone.inventory_full");
-                return true;
-            }
-        }
-
-        // 开盒取物之后：盒子是从容器里拿出来的就先还回去。
-        if (ctx.mixedBoxReturnSlot >= 0) {
-            MixedBoxReturn.start(ctx, this, containerOpener);
-            return true;
-        }
-
-        resumeAfterStorage();
-        return true;
     }
 
     private boolean tickMixedBoxReturn() {
@@ -621,90 +572,19 @@ public final class AutoMaterialGatherer implements ClientFeature {
         }
     }
 
-    /**
-     * 启动前的可选整理，只执行一次，失败时保留材料并继续普通备货。
-     */
-    private boolean startInitialStorage() {
-        if (!supplyChecked) {
-            supplyChecked = true;
-            if (storageTrip.start(ctx, Purpose.SUPPLY)) return true;
-        }
-        if (initialStorageDone) return false;
-        initialStorageDone = true;
-        if (!ShulkerBoxAccess.isEnabled() || !shulkerAccess.hasStorableMaterials(ctx)) return false;
-        voluntaryStorage = true;
-        return shulkerAccess.startStorage(ctx, true);
-    }
-
-    /** 完成时先整理新拿的空盒，再交付。两个入口都只尝试一次，避免无货或目的箱满时反复出发。 */
-    private boolean finishStorage() {
-        if (!finalPackingChecked) {
-            finalPackingChecked = true;
-            if ((Configs.BaritoneSettings.FETCH_EMPTY_BOXES.getBooleanValue()
-                    || Configs.BaritoneSettings.AUTO_DELIVER.getBooleanValue()) && shulkerAccess.canPack(ctx)) {
-                voluntaryStorage = true;
-                resumeNextItemAfterStorage = true;
-                return shulkerAccess.startStorage(ctx, true);
-            }
-        }
-        if (deliveryChecked) return false;
-        deliveryChecked = true;
-        return storageTrip.start(ctx, Purpose.FINISH);
-    }
-
-    private void tickStorageTrip() {
-        MarkedStorageTrip.Result result = storageTrip.tick(ctx);
-        if (result == MarkedStorageTrip.Result.ACTIVE) return;
-        Purpose purpose = storageTrip.purpose();
-        storageTrip.reset();
-        if (result == MarkedStorageTrip.Result.INTERRUPTED) {
-            setState(State.STOPPED, "playercontrolpp.message.baritone.transfer_interrupted");
-        } else if (result == MarkedStorageTrip.Result.NO_SPACE) {
-            setState(State.STOPPED, "playercontrolpp.message.storage.no_space");
-        } else if (purpose == Purpose.MAKE_ROOM) {
-            resumeAfterStorage();
-        } else if (purpose != Purpose.SUPPLY || !startInitialStorage()) {
-            setState(State.NEXT_ITEM);
-        }
-    }
-
-    /** 满包时必须成功释放材料占用；同步后没有实际进展就停止，避免反复开盒。 */
+    /** 满包先结束当前容器操作，再尝试装盒或交付。 */
     public void onInventoryFull() {
-        if (state == State.NEXT_ITEM) resumeNextItemAfterStorage = true;
         pathingController.cancelPathing();
         containerOpener.closeAnyContainer(ctx.client);
         containerOpener.releaseKeys();
         ctx.containerJustOpened = false;
-        if (Configs.BaritoneSettings.AUTO_DELIVER.getBooleanValue() && !shulkerAccess.canPack(ctx)
-                && storageTrip.start(ctx, Purpose.MAKE_ROOM)) return;
-        // 存盒只挪缺失清单上的材料，手上一点都没有时它腾不出任何空间；
-        // 它照样会报 DONE，而依然满着的背包会无限重新触发它。
-        if (ShulkerBoxAccess.isEnabled() && shulkerAccess.hasStorableMaterials(ctx)) {
-            clearMixedBoxReturn();
-            ctx.mixedBoxReturnClosing = false;
-            requiredStorageStartCount = shulkerAccess.countStorableMaterials(ctx);
-            if (shulkerAccess.startStorage(ctx)) {
-                return;
-            }
-        }
+        if (storage.makeRoom(state == State.NEXT_ITEM)) return;
         MessageUtil.sendActionBar(ctx.client, "playercontrolpp.message.baritone.inventory_full");
         setState(State.STOPPED);
     }
 
-    /**
-     * 追溯失败后请求把这一轮收集到的原材料存进潜影盒。
-     *
-     * <p>只在开了「材料自动存入潜影盒」且背包里确实有可存的东西时才生效；
-     * 存不进去（没开关、没盒子、没东西可存）就当没这回事，材料照旧留在背包里。
-     */
     public void requestTraceStorage(boolean resumeNextItem) {
-        if (!ShulkerBoxAccess.isEnabled()) return;
-        if (!shulkerAccess.hasStorableMaterials(ctx)) return;
-        this.pendingTraceStorage = true;
-        // 追溯以"放弃这个物品"收场时（索引早就推进过了），存完直接走下一个物品：
-        // 这时的 ctx.targetItem() 还是刚失败的那个，拿它重判会把这个物品再搜一遍，
-        // 甚至把索引多推一格。
-        this.resumeNextItemAfterStorage = resumeNextItem;
+        storage.requestTracePacking(resumeNextItem);
     }
 
     /** 顶层物品的"这个不要了"：跳过它，处理清单里的下一个。 */
@@ -759,13 +639,12 @@ public final class AutoMaterialGatherer implements ClientFeature {
     private boolean tryStartRawMaterialTask() {
         RawMaterialMode mode =
                 (RawMaterialMode) Configs.BaritoneSettings.RAW_MATERIAL_CRAFT_MODE.getOptionListValue();
-        if (mode == RawMaterialMode.DISABLED && !(manualRun
-                && manualPreparationMode == ManualPreparationMode.RAW_THEN_CRAFT && !preparingRaw)) return false;
+        if (mode == RawMaterialMode.DISABLED && !isManualCraftBatch()) return false;
         if (ctx.targetItem() == null) return false;
         // 追溯过一次还是凑不齐的物品不再重试，否则"搜不到 → 追溯 → 仍不够 → 再搜"会打转。
         if (ctx.tracedItems.contains(ctx.targetItem())) return false;
 
-        int gap = ctx.targetTotal() - ctx.countHeld(ctx.targetItem());
+        int gap = ctx.targetTotal() - ctx.countAccounted(ctx.targetItem());
         if (gap <= 0) return false;
 
         if (!checkRawMaterialPrerequisites()) return false;
@@ -846,61 +725,21 @@ public final class AutoMaterialGatherer implements ClientFeature {
         }
     }
 
-    /** 清掉"待归还的杂盒"，归还成功、放弃归还、停止备货时都要清。 */
-    public void clearMixedBoxReturn() {
-        ctx.mixedBoxReturnSlot = -1;
-        ctx.mixedBoxReturnTarget = null;
-        ctx.mixedBoxIdentity = ItemStack.EMPTY;
-        ctx.mixedBoxOriginSlot = -1;
-    }
-
-    /** 启动整理、满包整理及追溯失败整理统一从这里恢复，避免重复推进材料索引。 */
-    private void resumeAfterStorage() {
-        boolean nextItem = resumeNextItemAfterStorage;
-        resumeNextItemAfterStorage = false;
-        voluntaryStorage = false;
-        if (nextItem) setState(State.NEXT_ITEM);
-        else continueAfterExtraction();
-    }
-
     /** 潜影盒存取子状态机的结果处理。 */
     private void handleShulkerAccessResult(ShulkerBoxAccess.StorageResult result) {
         switch (result) {
             case DONE -> {
-                // "合成前把材料从盒里取出来"这一趟是追溯任务要的，不走走盒后的同步核对，
-                // 直接把控制权还给它；其余情况才是存盒/杂盒取物的收尾。
-                if (rawMaterialTask.isWaitingForUnpack()) {
-                    if (ctx.storageAfterExtraction) {
-                        ctx.storageAfterExtraction = false;
-                        rawMaterialTask.handleCraftInventoryFull(ctx, this);
-                    } else {
-                        rawMaterialTask.onUnpackFinished(ctx, this);
-                    }
-                    return;
-                }
-                pendingStorageDone = true;
-                storageSyncTicks = 0;
-            }
-            case ABORTED -> {
-                // "顺手存一下"没找到盒子：材料留着，继续备货。
-                if (voluntaryStorage) {
-                    resumeAfterStorage();
-                    return;
-                }
-                // 开盒取物做不成（没地方放盒子 / 打不开 / 盒内没有要的东西）。
-                clearMixedBoxReturn();
-                if (rawMaterialTask.isWaitingForUnpack()) {
+                // 工作站要求的拆盒要立即交还追溯任务，只有常规存取才等库存同步。
+                if (!rawMaterialTask.isWaitingForUnpack()) {
+                    storage.awaitInventorySync();
+                } else if (ctx.storageAfterExtraction) {
+                    ctx.storageAfterExtraction = false;
+                    rawMaterialTask.handleCraftInventoryFull(ctx, this);
+                } else {
                     rawMaterialTask.onUnpackFinished(ctx, this);
-                    return;
                 }
-                // 这个容器对本物品已经被证明没用，别再被搜索选中（否则会开箱-失败-再开箱）。
-                // 然后回到搜索：缓存里还可能有别的杂盒；一个都不剩时 search() 自然会走
-                // onCurrentTargetUnavailable()。
-                if (ctx.currentContainerTarget != null) {
-                    ctx.exhaustedPositions.add(ctx.currentContainerTarget);
-                }
-                setState(State.SEARCHING);
             }
+            case SKIPPED -> handleStorageResult(storage.resume());
             case FAILED -> {
                 shulkerAccess.cancel(ctx.client);
                 setState(State.STOPPED);
@@ -908,5 +747,4 @@ public final class AutoMaterialGatherer implements ClientFeature {
             case ACTIVE -> { }
         }
     }
-
 }

@@ -23,8 +23,8 @@ public final class ContainerMaterialCollector {
     public static Selection select(GatherContext ctx, List<Slot> slots, Predicate<Slot> canAttempt) {
         Predicate<Slot> usable = slot -> slot.container != ctx.client.player.getInventory()
                 && slot.mayPickup(ctx.client.player) && canAttempt.test(slot);
-        if (ctx.boundLooseSource() != null) {
-            return selectBoundLoose(ctx.boundLooseGaps(), slots, usable);
+        if (ctx.looseAcquisition() != null) {
+            return selectBoundLoose(ctx.looseAcquisition().gaps(), slots, usable);
         }
         InventoryCounts counts = InventoryCounts.capture(
                 ctx.client.player.getInventory()::getItem, ctx.extractionBoxSlots);
@@ -62,18 +62,18 @@ public final class ContainerMaterialCollector {
         return null;
     }
 
-    public static Selection select(List<MaterialItemEntry> requirements, ToIntFunction<Item> held, List<Slot> slots,
+    public static Selection select(List<MaterialItemEntry> requirements, ToIntFunction<Item> accounted, List<Slot> slots,
                             Predicate<Slot> usable, int threshold, boolean mixedBoxes) {
-        return select(requirements, held, slots, usable, threshold, mixedBoxes, item -> Integer.MAX_VALUE);
+        return select(requirements, accounted, slots, usable, threshold, mixedBoxes, item -> Integer.MAX_VALUE);
     }
 
-    public static Selection select(List<MaterialItemEntry> requirements, ToIntFunction<Item> held, List<Slot> slots,
+    public static Selection select(List<MaterialItemEntry> requirements, ToIntFunction<Item> accounted, List<Slot> slots,
                             Predicate<Slot> usable, int threshold, boolean mixedBoxes, ToIntFunction<Item> looseLimit) {
         // 满盒优先对每种缺失材料生效，不取决于为了哪一种材料来到这个箱子。
         for (Slot slot : slots) {
             if (!(slot.hasItem() && usable.test(slot))) continue;
             for (MaterialItemEntry entry : requirements) {
-                if (remaining(held, entry) > threshold && isFullBox(slot.getItem(), entry.item)) {
+                if (remaining(accounted, entry) > threshold && isFullBox(slot.getItem(), entry.item)) {
                     return new Selection(slot, 1, false);
                 }
             }
@@ -81,7 +81,7 @@ public final class ContainerMaterialCollector {
         for (Slot slot : slots) {
             if (!(slot.hasItem() && usable.test(slot)) || ItemUtil.isShulkerBox(slot.getItem())) continue;
             for (MaterialItemEntry entry : requirements) {
-                int gap = remaining(held, entry);
+                int gap = remaining(accounted, entry);
                 if (gap <= 0 || !slot.getItem().is(entry.item)) continue;
                 if (ItemUtil.isPlainLoose(slot.getItem())) gap = Math.min(gap, looseLimit.applyAsInt(entry.item));
                 if (gap > 0) return new Selection(slot, gap, false);
@@ -91,7 +91,7 @@ public final class ContainerMaterialCollector {
             for (Slot slot : slots) {
                 if (!(slot.hasItem() && usable.test(slot)) || !ItemUtil.isShulkerBox(slot.getItem())) continue;
                 for (MaterialItemEntry entry : requirements) {
-                    if (remaining(held, entry) > 0 && ItemUtil.containsInside(slot.getItem(), entry.item)) {
+                    if (remaining(accounted, entry) > 0 && ItemUtil.containsInside(slot.getItem(), entry.item)) {
                         return new Selection(slot, 1, true);
                     }
                 }
@@ -100,8 +100,8 @@ public final class ContainerMaterialCollector {
         return null;
     }
 
-    private static int remaining(ToIntFunction<Item> held, MaterialItemEntry entry) {
-        return Math.max(0, entry.neededCount - held.applyAsInt(entry.item));
+    private static int remaining(ToIntFunction<Item> accounted, MaterialItemEntry entry) {
+        return Math.max(0, entry.neededCount - accounted.applyAsInt(entry.item));
     }
 
     public static boolean isFullBox(ItemStack box, Item item) {

@@ -49,8 +49,12 @@ public final class MarkedStorageTrip {
     public BlockPos target() { return target; }
     public Purpose purpose() { return purpose; }
 
+    public String debugStatus() {
+        return "MarkedStorageTrip=" + purpose + "/" + phase + " target=" + target + " cooldown=" + cooldown;
+    }
+
     public boolean start(GatherContext ctx, Purpose reason) {
-        if (isActive() || ctx.mixedBoxReturnSlot >= 0 || ctx.boundLooseSource() != null) return false;
+        if (isActive() || ctx.mixedBoxReturnSlot >= 0 || ctx.looseAcquisition() != null) return false;
         boolean supply = reason == Purpose.SUPPLY;
         if (supply) {
             if (!BaritoneSettings.AUTO_STORE_TO_SHULKER.getBooleanValue()

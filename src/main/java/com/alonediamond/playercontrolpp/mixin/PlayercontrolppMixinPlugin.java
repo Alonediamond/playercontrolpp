@@ -22,18 +22,6 @@ import java.util.Set;
 public class PlayercontrolppMixinPlugin implements IMixinConfigPlugin {
 
     /**
-     * {@code setScreen} 的归属类版本分叉：26.2 起从 {@code Minecraft} 挪到 {@code Gui}。
-     * 编译期常量——预处理器在构建期就知道目标版本，比运行时解析 MC 版本号可靠。
-     * 两个 setScreen mixin 源码里都写字符串目标（跨版本都能编译），这里按版本只放行一个，
-     * 没被放行的那个不会被 Mixin 解析目标，也就不会因为方法不存在而报错。
-     */
-    //#if MC >= 260200
-    private static final boolean SCREEN_METHOD_ON_GUI = true;
-    //#else
-    //$$ private static final boolean SCREEN_METHOD_ON_GUI = false;
-    //#endif
-
-    /**
      * 自定义渲染管线从 1.21.11 起才用得上（更早的版本拿不到
      * {@code RenderType.CompositeState}，见 {@code HighlightPipelines} 的说明），
      * 打开 {@code RenderType.create} 的 Invoker 也就只在那些版本注入。
@@ -70,9 +58,6 @@ public class PlayercontrolppMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         // 前面补一个点，包段匹配对全限定名与 mixins.json 里的相对名都成立。
         String name = "." + mixinClassName;
-        // setScreen 归属类的版本分叉（不是可选联动，但同样在类变换期做掉判断）。
-        if (name.contains(".compat.screen.MinecraftSetScreenMixin")) return !SCREEN_METHOD_ON_GUI;
-        if (name.contains(".compat.screen.GuiSetScreenMixin")) return SCREEN_METHOD_ON_GUI;
         if (name.contains(".client.MixinRenderTypeAccessor")) return CUSTOM_RENDER_PIPELINES;
         if (name.contains(".compat.litematica.")) return litematicaLoaded;
         if (name.contains(".compat.baritone.")) return baritoneLoaded;

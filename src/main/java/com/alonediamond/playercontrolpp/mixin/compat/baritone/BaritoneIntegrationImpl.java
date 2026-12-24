@@ -1,11 +1,10 @@
 package com.alonediamond.playercontrolpp.mixin.compat.baritone;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
+import com.alonediamond.playercontrolpp.config.choice.BuildMatchMode;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
 import com.alonediamond.playercontrolpp.integration.BaritoneOverrides;
-import com.alonediamond.playercontrolpp.config.BuildMatchMode;
-import net.minecraft.core.registries.BuiltInRegistries;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
@@ -17,6 +16,7 @@ import baritone.api.process.IBuilderProcess;
 import baritone.api.schematic.ISchematic;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -66,7 +66,7 @@ public abstract class BaritoneIntegrationImpl {
             return true;
         } catch (Throwable error) {
             BaritoneOverrides.clear();
-            Playercontrolpp.LOGGER.warn("Could not protect gathering paths", error);
+            ModLog.warn("Could not protect gathering paths", error);
             return false;
         }
     }
@@ -104,7 +104,7 @@ public abstract class BaritoneIntegrationImpl {
             return true;
         } catch (Throwable error) {
             BaritoneOverrides.clear();
-            Playercontrolpp.LOGGER.warn("Could not apply build comparison rules", error);
+            ModLog.warn("Could not apply build comparison rules", error);
             return false;
         }
     }
@@ -144,7 +144,7 @@ public abstract class BaritoneIntegrationImpl {
         } catch (Throwable error) {
             cancelPathing();
             BaritoneOverrides.endPickup();
-            Playercontrolpp.LOGGER.warn("Could not start protected shulker recovery", error);
+            ModLog.warn("Could not start protected shulker recovery", error);
             return false;
         }
     }
@@ -237,7 +237,7 @@ public abstract class BaritoneIntegrationImpl {
             ISchematic layer = layerSchematic(states, width, length);
             return buildExactLayer(layer, new BlockPos(minX, worldY, minZ));
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to start a bounded Litematica layer build", e);
+            ModLog.debug("Unable to start a bounded Litematica layer build", e);
             return false;
         }
     }
@@ -311,7 +311,7 @@ public abstract class BaritoneIntegrationImpl {
             return List.copyOf(data.getCachedWorld().getLocationsOf(blockId, MAX_CACHED_MINING_POSITIONS,
                     origin.getX(), origin.getZ(), regionRadius * regionRadius * 2));
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.debug("Unable to read cached mining positions", error);
+            ModLog.debug("Unable to read cached mining positions", error);
             return List.of();
         }
     }
@@ -340,7 +340,7 @@ public abstract class BaritoneIntegrationImpl {
         try {
             primaryBaritone().getMineProcess().mineByName(quantity, blockId);
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to start Baritone mining for {}", blockId, e);
+            ModLog.debug("Unable to start Baritone mining for {}", blockId, e);
         }
     }
 

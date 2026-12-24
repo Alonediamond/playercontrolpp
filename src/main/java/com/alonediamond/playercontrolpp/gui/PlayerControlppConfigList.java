@@ -8,6 +8,7 @@ import fi.dy.masa.malilib.gui.widgets.WidgetListConfigOptions;
 /** 仅扩展本模组配置列表的文本匹配，保留 malilib 的热键过滤逻辑。 */
 final class PlayerControlppConfigList extends WidgetListConfigOptions {
     private final PlayerControlppConfigGui configGui;
+    private final PinyinTextSearch configSearch = new PinyinTextSearch();
     private boolean searchWasOpen;
 
     PlayerControlppConfigList(int x, int y, int width, int height, int configWidth,
@@ -32,7 +33,7 @@ final class PlayerControlppConfigList extends WidgetListConfigOptions {
     protected boolean entryMatchesFilter(ConfigOptionWrapper entry, String filterText) {
         if (super.entryMatchesFilter(entry, filterText)) return true;
         IConfigBase config = entry.getConfig();
-        return config != null && PinyinTextSearch.matches(filterText,
+        return config != null && configSearch.matches(filterText,
                 config.getConfigGuiDisplayName(), config.getName());
     }
 }

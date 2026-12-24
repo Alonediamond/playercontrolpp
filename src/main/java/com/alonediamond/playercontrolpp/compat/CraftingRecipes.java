@@ -1,7 +1,7 @@
 package com.alonediamond.playercontrolpp.compat;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.recipebook.RecipeCollection;
@@ -473,7 +473,7 @@ public final class CraftingRecipes {
                 //$$ }
                 //#endif
             } catch (Throwable error) {
-                Playercontrolpp.LOGGER.debug("Unable to index crafting recipes", error);
+                ModLog.debug("Unable to index crafting recipes", error);
             }
             plans.replaceAll((key, value) -> List.copyOf(value));
             indexedPlans = Map.copyOf(plans);

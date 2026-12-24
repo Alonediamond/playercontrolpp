@@ -25,6 +25,7 @@ import com.alonediamond.playercontrolpp.mixin.PlayercontrolppMixinPlugin;
 import com.alonediamond.playercontrolpp.record.RecordingManager;
 import com.alonediamond.playercontrolpp.route.RouteFlowRuntime;
 import com.alonediamond.playercontrolpp.route.RouteManager;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import fi.dy.masa.malilib.config.ConfigManager;
 import fi.dy.masa.malilib.event.InitializationHandler;
@@ -78,7 +79,7 @@ public final class InitHandler implements IInitializationHandler {
 
     private static void checkCompatMixins(String modId, boolean modPresent, boolean mixinApplied) {
         if (modPresent && !mixinApplied) {
-            Playercontrolpp.LOGGER.warn(
+            ModLog.warn(
                     "Optional mod {} is present but its compat mixin did not apply; "
                             + "the related features will stay disabled", modId);
         }
@@ -92,11 +93,11 @@ public final class InitHandler implements IInitializationHandler {
         FeatureRegistry.register(MarkDirectory.INSTANCE);
         FeatureRegistry.register(BlacklistSelection.INSTANCE);
         FeatureRegistry.register(MiningSurveyFeature.INSTANCE);
-        FeatureRegistry.register(AutoMaterialGatherer.getInstance());
-        FeatureRegistry.register(AutoCacheNearbyContainersFeature.FEATURE);
-        FeatureRegistry.register(SchematicSelectionContainerCacheFeature.FEATURE);
+        FeatureRegistry.registerContainerTask(AutoMaterialGatherer.getInstance());
+        FeatureRegistry.registerContainerTask(AutoCacheNearbyContainersFeature.FEATURE);
+        FeatureRegistry.registerContainerTask(SchematicSelectionContainerCacheFeature.FEATURE);
         FeatureRegistry.register(AutoWaterFillFeature.FEATURE);
-        FeatureRegistry.register(AutoRestockFeature.getInstance());
+        FeatureRegistry.registerContainerTask(AutoRestockFeature.getInstance());
         // 高亮最后读取本 tick 的任务状态，不参与互斥判断。
         FeatureRegistry.register(ContainerHighlightFeature.getInstance());
     }

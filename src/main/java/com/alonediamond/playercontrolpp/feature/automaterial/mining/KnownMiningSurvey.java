@@ -1,7 +1,7 @@
 package com.alonediamond.playercontrolpp.feature.automaterial.mining;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.integration.BaritoneIntegration;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -85,7 +85,7 @@ public final class KnownMiningSurvey {
                 submitSearch(job);
             }
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.warn("Unable to inspect mining snapshots", error);
+            ModLog.warn("Unable to inspect mining snapshots", error);
             job.result = Map.of();
             job.finishedTick = tick;
         }

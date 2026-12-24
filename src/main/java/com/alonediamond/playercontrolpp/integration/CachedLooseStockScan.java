@@ -1,10 +1,10 @@
 package com.alonediamond.playercontrolpp.integration;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration.LooseStockScan;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration.Stock;
 import com.alonediamond.playercontrolpp.inventory.ContainerMenus;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -81,7 +81,7 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
             }
             return null;
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.debug("Loose stock scan was invalidated", error);
+            ModLog.debug("Loose stock scan was invalidated", error);
             return invalidate();
         }
     }
@@ -130,7 +130,7 @@ public final class CachedLooseStockScan<E> implements LooseStockScan {
         try {
             return isCurrent.getAsBoolean();
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.debug("Loose stock source is no longer accessible", error);
+            ModLog.debug("Loose stock source is no longer accessible", error);
             valid = false;
             return false;
         }

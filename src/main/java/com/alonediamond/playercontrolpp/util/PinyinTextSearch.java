@@ -1,60 +1,58 @@
 package com.alonediamond.playercontrolpp.util;
 
-import net.sourceforge.pinyin4j.PinyinHelper;
-import net.sourceforge.pinyin4j.format.HanyuPinyinOutputFormat;
-import net.sourceforge.pinyin4j.format.HanyuPinyinToneType;
-import net.sourceforge.pinyin4j.format.HanyuPinyinVCharType;
-import net.sourceforge.pinyin4j.format.exception.BadHanyuPinyinOutputFormatCombination;
-
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** 中文显示名、英文键、全拼和首字母的包含搜索。 */
+/** 每个列表持有一份搜索缓存，换语言或关闭界面后可随列表释放。 */
 public final class PinyinTextSearch {
-    private static final HanyuPinyinOutputFormat FORMAT = new HanyuPinyinOutputFormat();
-    private static final Map<String, String[]> CACHE = new HashMap<>();
+    private record Term(String text, String normalized) {}
+    private record Spelling(String full, String initials) {}
 
-    static {
-        FORMAT.setToneType(HanyuPinyinToneType.WITHOUT_TONE);
-        FORMAT.setVCharType(HanyuPinyinVCharType.WITH_V);
-    }
+    private final Map<String, Spelling> spellings = new HashMap<>();
+    private final List<Term> terms = new ArrayList<>();
+    private String lastQuery;
 
-    private PinyinTextSearch() {}
-
-    public static boolean matches(String query, String displayName, String englishKey) {
+    public boolean matches(String query, String displayName, String englishKey) {
         if (query == null || query.isBlank()) return true;
-        if (normalize(query).isEmpty()) return true;
+        if (!query.equals(lastQuery)) prepareQuery(query);
+        if (terms.isEmpty()) return true;
+
         String name = displayName == null ? "" : displayName;
-        String key = englishKey == null ? "" : englishKey;
-        for (String alternative : query.split("\\|")) {
-            String term = alternative.strip().toLowerCase(Locale.ROOT);
-            if (term.isEmpty()) continue;
-            if (name.toLowerCase(Locale.ROOT).contains(term) || key.toLowerCase(Locale.ROOT).contains(term)) {
-                return true;
-            }
-            String normalized = normalize(term);
-            if (!normalized.isEmpty()) {
-                String[] pinyin = CACHE.computeIfAbsent(name, PinyinTextSearch::toPinyin);
-                if (pinyin[0].contains(normalized) || pinyin[1].contains(normalized)) return true;
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        String key = englishKey == null ? "" : englishKey.toLowerCase(Locale.ROOT);
+        for (Term term : terms) {
+            if (lowerName.contains(term.text()) || key.contains(term.text())) return true;
+            if (!term.normalized().isEmpty()) {
+                Spelling pinyin = spellings.computeIfAbsent(name, PinyinTextSearch::toPinyin);
+                if (pinyin.full().contains(term.normalized()) || pinyin.initials().contains(term.normalized())) return true;
             }
         }
         return false;
     }
 
-    private static String[] toPinyin(String name) {
+    // malilib 逐行调用匹配函数，同一查询只拆分一次“或”条件。
+    private void prepareQuery(String query) {
+        lastQuery = query;
+        terms.clear();
+        if (normalize(query).isEmpty()) return;
+        for (String alternative : query.split("\\|")) {
+            String text = alternative.strip().toLowerCase(Locale.ROOT);
+            if (!text.isEmpty()) terms.add(new Term(text, normalize(text)));
+        }
+    }
+
+    private static Spelling toPinyin(String name) {
         StringBuilder full = new StringBuilder();
         StringBuilder initials = new StringBuilder();
         for (char c : name.toCharArray()) {
             if (Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) {
-                try {
-                    String[] readings = PinyinHelper.toHanyuPinyinStringArray(c, FORMAT);
-                    if (readings != null && readings.length > 0 && !readings[0].isEmpty()) {
-                        full.append(readings[0]);
-                        initials.append(readings[0].charAt(0));
-                    }
-                } catch (BadHanyuPinyinOutputFormatCombination ignored) {
-                    // 单字无法转换时，仍可按显示名及英文键搜索。
+                String reading = PinyinTable.reading(c);
+                if (reading != null) {
+                    full.append(reading);
+                    initials.append(reading.charAt(0));
                 }
             } else if (Character.isLetterOrDigit(c)) {
                 String part = String.valueOf(c).toLowerCase(Locale.ROOT);
@@ -62,7 +60,7 @@ public final class PinyinTextSearch {
                 initials.append(part);
             }
         }
-        return new String[] { full.toString(), initials.toString() };
+        return new Spelling(full.toString(), initials.toString());
     }
 
     private static String normalize(String text) {

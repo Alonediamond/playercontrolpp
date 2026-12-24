@@ -1,9 +1,9 @@
 package com.alonediamond.playercontrolpp.mixin.compat.chesttracker;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.integration.ChestTrackerIntegration;
 import com.alonediamond.playercontrolpp.integration.CachedLooseStockScan;
 import com.alonediamond.playercontrolpp.util.ItemUtil;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -74,7 +74,7 @@ public abstract class ChestTrackerIntegrationImpl {
                 return ChestTrackerIntegration.EMPTY_LOOSE_SCAN;
             }
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.debug("Unable to start a loose stock scan", error);
+            ModLog.debug("Unable to start a loose stock scan", error);
         }
         return ChestTrackerIntegration.UNAVAILABLE_LOOSE_SCAN;
     }
@@ -107,7 +107,7 @@ public abstract class ChestTrackerIntegrationImpl {
                 }
             }
         } catch (Throwable error) {
-            Playercontrolpp.LOGGER.debug("Unable to read recipe stock snapshot", error);
+            ModLog.debug("Unable to read recipe stock snapshot", error);
         }
         return result;
     }
@@ -229,7 +229,7 @@ public abstract class ChestTrackerIntegrationImpl {
         } catch (Throwable e) {
             // 箱子追踪的内部结构变了。返回已经收集到的部分，效果退化成「这里没找到」，
             // 调用方本来就会据此换下一个物品。
-            Playercontrolpp.LOGGER.debug("ChestTracker memory lookup failed for {}", targetItem, e);
+            ModLog.debug("ChestTracker memory lookup failed for {}", targetItem, e);
         }
         return positions;
     }
@@ -268,7 +268,7 @@ public abstract class ChestTrackerIntegrationImpl {
             clearInteractionTracker();
             return true;
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.warn(
+            ModLog.warn(
                     "Failed to write container {} to Chest Tracker's current memory bank",
                     position, e);
             return false;
@@ -296,7 +296,7 @@ public abstract class ChestTrackerIntegrationImpl {
         try {
             InteractionTracker.INSTANCE.clear();
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to clear Chest Tracker interaction state", e);
+            ModLog.debug("Unable to clear Chest Tracker interaction state", e);
         }
     }
 }

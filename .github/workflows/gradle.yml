@@ -6,6 +6,7 @@ on:
       - "*.gradle"
       - "gradle.properties"
       - "src/**"
+      - "tools/GeneratePinyinTable.java"
       - "versions/**"
       - ".github/**"
   pull_request:

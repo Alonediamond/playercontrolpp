@@ -3,6 +3,7 @@ package com.alonediamond.playercontrolpp.feature.automaterial;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialItemEntry;
 import com.alonediamond.playercontrolpp.feature.automaterial.material.MaterialRequirements;
 import com.alonediamond.playercontrolpp.feature.automaterial.restock.RestockMaterials;
+import com.alonediamond.playercontrolpp.feature.automaterial.shulker.ShulkerBoxAccess;
 import com.alonediamond.playercontrolpp.integration.LitematicaIntegration;
 import com.alonediamond.playercontrolpp.interaction.BlockInteraction;
 import com.alonediamond.playercontrolpp.interaction.ContainerOpenWait;
@@ -32,11 +33,34 @@ final class SharedAutomationRegression {
         checks = 0;
         requirementsKeepReservations();
         inventoryExcludesBorrowedContents();
+        storageWaitsForInventory();
         restockBalancesLooseMaterials();
         containerWaitKeepsTickBoundaries();
         automatedResultClickIsScoped();
         interactionGeometry();
         return checks;
+    }
+
+    private static void storageWaitsForInventory() {
+        GatherContext context = new GatherContext();
+        GatherStorage storage = new GatherStorage(context, new ShulkerBoxAccess());
+        check(!storage.syncing(), "新批次不等待上一轮同步");
+        storage.awaitInventorySync();
+        for (int tick = 1; tick <= 15; tick++) {
+            check(storage.syncing() && storage.tickSync() == GatherStorage.Result.WAIT, "关盒同步第 " + tick + " tick");
+        }
+        check(storage.tickSync() == GatherStorage.Result.RECHECK_TARGET && !storage.syncing(), "第 16 tick 交还主目标");
+
+        context.mixedBoxReturnSlot = 4;
+        context.extractionBoxSlots.add(4);
+        storage.awaitInventorySync();
+        for (int tick = 1; tick <= 15; tick++) storage.tickSync();
+        check(storage.tickSync() == GatherStorage.Result.RETURN_BOX, "借盒同步后优先归还");
+        context.clearMixedBoxReturn();
+        check(context.mixedBoxReturnSlot < 0 && context.extractionBoxSlots.contains(4), "未确认归还的盒内物品仍受保护");
+        storage.awaitInventorySync();
+        storage.reset();
+        check(!storage.syncing(), "中断后取消待核对的库存");
     }
 
     private static void automatedResultClickIsScoped() {

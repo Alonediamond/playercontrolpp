@@ -1,15 +1,5 @@
 package com.alonediamond.playercontrolpp.gui;
 
-//#if MC < 12110
-//$$ import com.mojang.blaze3d.platform.InputConstants;
-//#endif
-
-//#if MC >= 12110
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-//#endif
-
 import com.alonediamond.playercontrolpp.compat.DrawCtx;
 import com.alonediamond.playercontrolpp.compat.ScreenCompat;
 import com.alonediamond.playercontrolpp.record.InputRecorder;
@@ -18,12 +8,6 @@ import com.alonediamond.playercontrolpp.record.RecordingManager;
 
 import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.events.GuiEventListener;
-//#if MC >= 260000
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-//#else
-//$$ import net.minecraft.client.gui.GuiGraphics;
-//#endif
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -31,43 +15,37 @@ import net.minecraft.network.chat.Component;
 
 import java.util.List;
 
-public class RecordingListGui extends Screen {
+public class RecordingListGui extends ListEditorScreen {
 
-    private static final int TOP = 40;
-    private static final int LEFT_X = 10;
     private static final int LEFT_W = 200;
     private static final int RIGHT_X = 220;
     private static final int LABEL_W = 58;
     private static final int FIELD_X = RIGHT_X + LABEL_W + 4;
-    private static final int ITEM_H = 20;
     private static final int ROW_H = 24;
 
-    private final Screen parent;
     private RecordingFile selectedRecording;
-    private int leftScroll;
 
     private EditBox nameField;
     private EditBox playCountField;
+    private Button playButton;
     private Button loopButton;
+    private Button stopButton;
     private boolean loopMode;
     private boolean dirty;
 
     public RecordingListGui(Screen parent) {
-        super(Component.nullToEmpty("Recording & Playback"));
-        this.parent = parent;
+        super(parent, Component.nullToEmpty("Recording & Playback"), LEFT_W);
     }
 
     @Override
     public void onClose() {
         if (dirty) RecordingManager.getInstance().saveRecordings();
-        if (parent != null) ScreenCompat.setScreen(Minecraft.getInstance(), parent);
-        else super.onClose();
+        super.onClose();
     }
 
     @Override
     protected void init() {
         super.init();
-        this.leftScroll = 0;
 
         // 开始/停止录制
         this.addRenderableWidget(Button.builder(
@@ -112,24 +90,12 @@ public class RecordingListGui extends Screen {
                 .bounds(this.width - 55, 10, 45, 20)
                 .build());
 
-        // 播放 —— 未选中时隐藏
-        this.addRenderableWidget(Button.builder(
+        playButton = this.addRenderableWidget(Button.builder(
                 Component.nullToEmpty(StringUtils.translate("playercontrolpp.gui.recording.play")),
-                btn -> {
-                    if (selectedRecording != null) {
-                        // 循环模式下一直放，直到手动按停止（playCount 0 = 无限）。
-                        int count = loopMode ? 0 : 1;
-                        if (!loopMode) {
-                            try { count = Integer.parseInt(playCountField.getValue()); }
-                            catch (NumberFormatException ignored) {}
-                        }
-                        if (RecordingManager.getInstance().getPlayer().start(selectedRecording, count)) {
-                            ScreenCompat.setScreen(Minecraft.getInstance(), null); // 退出所有界面
-                        }
-                    }
-                })
+                btn -> playSelection())
                 .bounds(0, 0, 45, 20)
-                .build()).visible = false;
+                .build());
+        playButton.visible = false;
 
         // 循环模式开关 —— 未选中录制时隐藏
         loopButton = Button.builder(loopLabel(), btn -> {
@@ -143,12 +109,12 @@ public class RecordingListGui extends Screen {
         loopButton.visible = false;
         this.addRenderableWidget(loopButton);
 
-        // 停止 —— 未开始回放时隐藏
-        this.addRenderableWidget(Button.builder(
+        stopButton = this.addRenderableWidget(Button.builder(
                 Component.nullToEmpty(StringUtils.translate("playercontrolpp.gui.recording.stop")),
                 btn -> RecordingManager.getInstance().getPlayer().stop())
                 .bounds(0, 0, 45, 20)
-                .build()).visible = false;
+                .build());
+        stopButton.visible = false;
 
         nameField = new EditBox(font, FIELD_X, 0, 130, 18, Component.empty());
         nameField.setResponder(s -> {
@@ -163,6 +129,22 @@ public class RecordingListGui extends Screen {
         this.addWidget(playCountField);
 
         refreshFields();
+    }
+
+    private void playSelection() {
+        if (selectedRecording == null) return;
+        if (RecordingManager.getInstance().getPlayer().start(selectedRecording, playCount())) {
+            ScreenCompat.setScreen(Minecraft.getInstance(), null);
+        }
+    }
+
+    private int playCount() {
+        if (loopMode) return 0; // 0 表示一直播放到手动停止。
+        try {
+            return Integer.parseInt(playCountField.getValue());
+        } catch (NumberFormatException ignored) {
+            return 1;
+        }
     }
 
     private void refreshFields() {
@@ -189,59 +171,14 @@ public class RecordingListGui extends Screen {
         return Component.nullToEmpty(StringUtils.translate(key));
     }
 
-    //#if MC >= 260000
     @Override
-    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
-        renderDimBackground(new DrawCtx(context));
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(context, mouseX, mouseY, delta);
-        renderContent(new DrawCtx(context), mouseX, mouseY, delta);
-    }
-    //#else
-    //$$ @Override
-    //$$ public void renderBackground(GuiGraphics context, int mouseX, int mouseY, float delta) {
-    //$$     renderDimBackground(new DrawCtx(context));
-    //$$ }
-    //$$
-    //$$ @Override
-    //$$ public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
-    //$$     super.render(context, mouseX, mouseY, delta);
-    //$$     renderContent(new DrawCtx(context), mouseX, mouseY, delta);
-    //$$ }
-    //#endif
-
-    /** 避开 1.21.11 的二次模糊崩溃——改为画一层简单的深色背景 */
-    private void renderDimBackground(DrawCtx context) {
-        context.fill(0, 0, this.width, this.height, 0x80000000);
-    }
-
-    private void renderContent(DrawCtx context, int mouseX, int mouseY, float delta) {
+    protected void renderContent(DrawCtx context, int mouseX, int mouseY, float delta) {
         // Title
         context.text(font,
                 Component.nullToEmpty(StringUtils.translate("playercontrolpp.gui.recording.title")),
                 this.width / 2, 12, 0xFFFFFFFF,true);
 
-        // --- Left panel ---
-        List<RecordingFile> recs = RecordingManager.getInstance().getRecordings();
-        int listTop = TOP + 30;
-        int maxVisible = (this.height - listTop - 10) / ITEM_H;
-        if (leftScroll < 0) leftScroll = 0;
-
-        context.fill(LEFT_X, listTop, LEFT_X + LEFT_W, listTop + maxVisible * ITEM_H, 0x20FFFFFF);
-
-        for (int i = leftScroll; i < Math.min(recs.size(), leftScroll + maxVisible); i++) {
-            int y = listTop + (i - leftScroll) * ITEM_H;
-            RecordingFile rf = recs.get(i);
-            boolean isSel = rf == selectedRecording;
-            int bg = isSel ? 0x40FFFFFF : 0x0;
-            int color = isSel ? 0xFF55FF55 : 0xFFCCCCCC;
-            context.fill(LEFT_X + 1, y, LEFT_X + LEFT_W - 1, y + ITEM_H - 1, bg);
-            String text = rf.getName();
-            context.text(font, Component.nullToEmpty(text), LEFT_X + 4, y + 5, color,true);
-        }
+        drawList(context, RecordingManager.getInstance().getRecordings(), selectedRecording, RecordingFile::getName);
 
         // ---- 右侧面板 ----
         // 状态行
@@ -258,16 +195,9 @@ public class RecordingListGui extends Screen {
         }
         context.text(font, Component.nullToEmpty(status), RIGHT_X + 4, TOP + 4, statusColor,true);
 
-        // 没选中任何录制时隐藏 播放/停止/循环
         if (selectedRecording == null) {
-            String playLabel = StringUtils.translate("playercontrolpp.gui.recording.play");
-            String stopLabel = StringUtils.translate("playercontrolpp.gui.recording.stop");
-            for (GuiEventListener child : this.children()) {
-                if (child instanceof Button btn) {
-                    String msg = btn.getMessage().getString();
-                    if (msg.equals(playLabel) || msg.equals(stopLabel)) btn.visible = false;
-                }
-            }
+            playButton.visible = false;
+            stopButton.visible = false;
             loopButton.visible = false;
             return;
         }
@@ -306,20 +236,12 @@ public class RecordingListGui extends Screen {
         loopButton.setMessage(loopLabel());
         ry += ROW_H + 4;
 
-        // 播放 / 停止 按钮
-        int btnY = ry;
-        String playLabel = StringUtils.translate("playercontrolpp.gui.recording.play");
-        String stopLabel = StringUtils.translate("playercontrolpp.gui.recording.stop");
-        for (GuiEventListener child : this.children()) {
-            if (child instanceof Button btn) {
-                String msg = btn.getMessage().getString();
-                if (msg.equals(playLabel)) {
-                    btn.setX(FIELD_X); btn.setY(btnY); btn.visible = true;
-                } else if (msg.equals(stopLabel)) {
-                    btn.setX(FIELD_X + 55); btn.setY(btnY); btn.visible = true;
-                }
-            }
-        }
+        playButton.setX(FIELD_X);
+        playButton.setY(ry);
+        playButton.visible = true;
+        stopButton.setX(FIELD_X + 55);
+        stopButton.setY(ry);
+        stopButton.visible = true;
         ry += ROW_H;
 
         // Dimension
@@ -330,92 +252,26 @@ public class RecordingListGui extends Screen {
         }
     }
 
-    //#if MC >= 12110
     @Override
-    public boolean mouseClicked(MouseButtonEvent click, boolean isDragging) {
-        if (handleClick(click.x(), click.y(), click.button())) return true;
-        return super.mouseClicked(click, isDragging);
-    }
-    //#else
-    //$$ @Override
-    //$$ public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //$$     if (handleClick(mouseX, mouseY, button)) return true;
-    //$$     return super.mouseClicked(mouseX, mouseY, button);
-    //$$ }
-    //#endif
-
-    /** 版本无关的点击处理。@return 点击被消费时返回 {@code true}。 */
-    private boolean handleClick(double mouseX, double mouseY, int button) {
-        // 左侧面板的点击
-        List<RecordingFile> recs = RecordingManager.getInstance().getRecordings();
-        int listTop = TOP + 30;
-        int maxVisible = (this.height - listTop - 10) / ITEM_H;
-
-        for (int i = leftScroll; i < Math.min(recs.size(), leftScroll + maxVisible); i++) {
-            int y = listTop + (i - leftScroll) * ITEM_H;
-            if (mouseX >= LEFT_X && mouseX <= LEFT_X + LEFT_W
-                    && mouseY >= y && mouseY <= y + ITEM_H) {
-                selectedRecording = recs.get(i);
-                refreshFields();
-                return true;
-            }
-        }
-        return false;
+    protected boolean handleClick(double mouseX, double mouseY) {
+        List<RecordingFile> recordings = RecordingManager.getInstance().getRecordings();
+        int index = listIndexAt(mouseX, mouseY, recordings.size());
+        if (index < 0) return false;
+        selectedRecording = recordings.get(index);
+        refreshFields();
+        return true;
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double hAmount, double vAmount) {
-        List<RecordingFile> recs = RecordingManager.getInstance().getRecordings();
-        int listTop = TOP + 30;
-        int maxVisible = (this.height - listTop - 10) / ITEM_H;
-        leftScroll = Math.max(0, Math.min(leftScroll - (int) vAmount,
-                Math.max(0, recs.size() - maxVisible)));
+        scrollList(vAmount, RecordingManager.getInstance().getRecordings().size());
         return true;
     }
 
-    /**
-     * @return 当前获得焦点的输入框，检查顺序与早先那串逐字段 {@code isFocused()} 一致；
-     *         没有焦点则 {@code null}。
-     */
-    private EditBox focusedField() {
+    @Override
+    protected EditBox focusedField() {
         if (nameField.isFocused()) return nameField;
         if (playCountField.isFocused()) return playCountField;
         return null;
     }
-
-    //#if MC >= 12110
-    @Override
-    public boolean charTyped(CharacterEvent input) {
-        EditBox focused = focusedField();
-        return focused != null ? focused.charTyped(input) : super.charTyped(input);
-    }
-
-    @Override
-    public boolean keyPressed(KeyEvent input) {
-        EditBox focused = focusedField();
-        if (input.isEscape() && focused == null) {
-            onClose();
-            return true;
-        }
-        return focused != null ? focused.keyPressed(input) : super.keyPressed(input);
-    }
-    //#else
-    //$$ @Override
-    //$$ public boolean charTyped(char chr, int modifiers) {
-    //$$     EditBox focused = focusedField();
-    //$$     return focused != null ? focused.charTyped(chr, modifiers) : super.charTyped(chr, modifiers);
-    //$$ }
-    //$$
-    //$$ @Override
-    //$$ public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //$$     EditBox focused = focusedField();
-    //$$     if (keyCode == InputConstants.KEY_ESCAPE && focused == null) {
-    //$$         onClose();
-    //$$         return true;
-    //$$     }
-    //$$     return focused != null
-    //$$             ? focused.keyPressed(keyCode, scanCode, modifiers)
-    //$$             : super.keyPressed(keyCode, scanCode, modifiers);
-    //$$ }
-    //#endif
 }

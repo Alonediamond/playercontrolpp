@@ -1,9 +1,9 @@
 package com.alonediamond.playercontrolpp.mixin.compat.litematlist;
 
-import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration.MaterialEntry;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration.RawNode;
 import com.alonediamond.playercontrolpp.integration.LitematListIntegration;
+import com.alonediamond.playercontrolpp.util.ModLog;
 
 import com.litematlist.LitematicReader;
 import com.litematlist.RawMaterialTreeAnalyzer;
@@ -51,7 +51,7 @@ public abstract class LitematListIntegrationImpl {
             }
             return result;
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to read the LitematList material list", e);
+            ModLog.debug("Unable to read the LitematList material list", e);
             return List.of();
         }
     }
@@ -97,7 +97,7 @@ public abstract class LitematListIntegrationImpl {
             for (RecipeTreeNode node : result.roots()) roots.add(toNode(node));
             return List.copyOf(roots);
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to analyze temporary raw materials", e);
+            ModLog.debug("Unable to analyze temporary raw materials", e);
             return List.of();
         }
     }
@@ -116,7 +116,7 @@ public abstract class LitematListIntegrationImpl {
         try {
             return Set.copyOf(RawMaterialConfig.currentWhitelist);
         } catch (Throwable e) {
-            Playercontrolpp.LOGGER.debug("Unable to read LitematList raw trace stops", e);
+            ModLog.debug("Unable to read LitematList raw trace stops", e);
             return null;
         }
     }

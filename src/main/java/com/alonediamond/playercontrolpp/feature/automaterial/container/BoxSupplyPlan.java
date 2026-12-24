@@ -26,7 +26,7 @@ public final class BoxSupplyPlan {
         long slots = 0;
         for (MaterialItemEntry entry : ctx.requirements.entries()) {
             if (!entry.item.canFitInsideContainerItems()) continue;
-            int gap = Math.max(0, entry.neededCount - ctx.countHeld(entry.item));
+            int gap = Math.max(0, entry.neededCount - ctx.countAccounted(entry.item));
             slots += Math.ceilDiv(gap, entry.maxStackSize);
         }
         int free = 0;

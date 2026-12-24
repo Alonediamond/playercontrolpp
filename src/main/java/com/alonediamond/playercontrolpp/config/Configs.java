@@ -2,8 +2,16 @@ package com.alonediamond.playercontrolpp.config;
 
 import com.alonediamond.playercontrolpp.Playercontrolpp;
 import com.alonediamond.playercontrolpp.compat.MaLiLibCompat;
+import com.alonediamond.playercontrolpp.config.choice.BuildLayerMode;
+import com.alonediamond.playercontrolpp.config.choice.BuildMatchMode;
+import com.alonediamond.playercontrolpp.config.choice.CraftStationSource;
+import com.alonediamond.playercontrolpp.config.choice.MaterialSource;
+import com.alonediamond.playercontrolpp.config.choice.RawMaterialMode;
+import com.alonediamond.playercontrolpp.config.choice.RestockContainerSource;
+import com.alonediamond.playercontrolpp.config.choice.StorageMode;
 import com.alonediamond.playercontrolpp.feature.automaterial.ScopedBlockMarks;
 import com.alonediamond.playercontrolpp.route.RouteManager;
+import com.alonediamond.playercontrolpp.util.ModLog;
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -247,7 +255,7 @@ public final class Configs implements IConfigHandler {
 
         JsonElement element = MaLiLibCompat.parseJsonFile(configFile);
         if (element == null || !element.isJsonObject()) {
-            Playercontrolpp.LOGGER.warn("{} is not readable JSON; keeping default settings",
+            ModLog.warn("{} is not readable JSON; keeping default settings",
                     CONFIG_FILE_NAME);
             return;
         }
@@ -255,7 +263,7 @@ public final class Configs implements IConfigHandler {
         JsonObject root = element.getAsJsonObject();
         int fileVersion = configVersion(root);
         if (fileVersion > CONFIG_VERSION) {
-            Playercontrolpp.LOGGER.warn(
+            ModLog.warn(
                     "{} was written by a newer version of the mod (config version {} > {}); "
                             + "unknown settings will be dropped on the next save",
                     CONFIG_FILE_NAME, fileVersion, CONFIG_VERSION);
@@ -275,7 +283,7 @@ public final class Configs implements IConfigHandler {
                 // 版本字段损坏时其余选项仍可能有效。
             }
         }
-        Playercontrolpp.LOGGER.warn("Invalid configVersion in {}, using version {}", CONFIG_FILE_NAME, CONFIG_VERSION);
+        ModLog.warn("Invalid configVersion in {}, using version {}", CONFIG_FILE_NAME, CONFIG_VERSION);
         return CONFIG_VERSION;
     }
 
@@ -298,7 +306,7 @@ public final class Configs implements IConfigHandler {
             Files.createDirectories(dir);
         } catch (Exception e) {
             // 之后每次保存都会同样失败，所以说一次，而不是静默 return。
-            Playercontrolpp.LOGGER.warn("Cannot create the config directory {}; settings will not persist",
+            ModLog.warn("Cannot create the config directory {}; settings will not persist",
                     dir, e);
             return;
         }

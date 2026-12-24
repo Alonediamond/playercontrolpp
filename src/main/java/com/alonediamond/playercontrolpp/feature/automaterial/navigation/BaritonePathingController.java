@@ -66,20 +66,20 @@ public final class BaritonePathingController {
     }
 
     /** PATHING 状态下每 tick 调用；到达时转入 OPENING_CONTAINER。 */
-    public void checkProgress(GatherContext ctx, AutoMaterialGatherer tsm, ContainerOpener opener) {
+    public void checkProgress(GatherContext ctx, AutoMaterialGatherer gatherer, ContainerOpener opener) {
         if (ctx.client.player == null) return;
 
         pathingTicks++;
         if (canReach(ctx, currentPathTarget)) {
             cancelPathing();
-            tsm.setState(State.OPENING_CONTAINER);
+            gatherer.setState(State.OPENING_CONTAINER);
             opener.openContainerAt(currentPathTarget, ctx);
             return;
         }
 
-        boolean bound = ctx.boundLooseSource() != null;
+        boolean bound = ctx.looseAcquisition() != null;
         if (!bound && isInventoryFull(ctx.client)) {
-            tsm.onInventoryFull();
+            gatherer.onInventoryFull();
             return;
         }
 
@@ -94,7 +94,7 @@ public final class BaritonePathingController {
             if (currentPos.distanceToSqr(lastPlayerPos) < MOVED_EPSILON_SQ) {
                 stuckTicks++;
                 if (stuckTicks >= STUCK_LIMIT_TICKS) {
-                    tsm.setState(bound ? State.FAILED : State.STOPPED,
+                    gatherer.setState(bound ? State.FAILED : State.STOPPED,
                             "playercontrolpp.message.baritone.pathing_stuck");
                     return;
                 }
@@ -113,12 +113,12 @@ public final class BaritonePathingController {
 
             // 寻路结束不代表到达，距离仍然超限就跳过当前容器。
             ctx.exhaustedPositions.add(currentPathTarget);
-            tsm.setState(State.SEARCHING);
+            gatherer.setState(State.SEARCHING);
             return;
         }
 
         if (!pathingWasActive && pathingTicks > START_TIMEOUT_TICKS) {
-            tsm.setState(State.FAILED, "playercontrolpp.message.baritone.pathing_not_started");
+            gatherer.setState(State.FAILED, "playercontrolpp.message.baritone.pathing_not_started");
         }
     }
 

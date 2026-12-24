@@ -37,8 +37,9 @@ public final class ItemTransferExecutor {
             task.setState(State.VERIFYING);
             return;
         }
-        boolean bound = ctx.boundLooseSource() != null;
-        if (bound && (!ctx.ownsBoundLooseMenu(menu) || !ctx.isBoundLooseBlockCurrent())) {
+        LooseAcquisition acquisition = ctx.looseAcquisition();
+        boolean bound = acquisition != null;
+        if (bound && (!acquisition.ownsMenu(menu) || !acquisition.blockCurrent(mc, ctx.currentContainerTarget))) {
             ContainerOpener.finishBoundVisit(ctx, task);
             return;
         }
@@ -65,7 +66,7 @@ public final class ItemTransferExecutor {
                 shulkerAccess.startContainerBoxTake(ctx, selection.slot().index, ctx.currentContainerTarget);
                 return;
             }
-            if (bound) ctx.spendBoundLooseQuota(selection.slot().getItem().getItem(), selection.amount());
+            if (bound) acquisition.spend(selection.slot().getItem().getItem(), selection.amount());
             boolean protectedStock = ctx.remainderStock != null && ItemUtil.isPlainLoose(selection.slot().getItem())
                     && ctx.remainderStock.protects(selection.slot().getItem().getItem());
             if (protectedStock) {
